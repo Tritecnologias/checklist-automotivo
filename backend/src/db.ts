@@ -9,6 +9,11 @@ export const pool = mysql.createPool({
   // cad_produtos/cad_clientes são latin1; charset utf8mb4 faz MySQL converter
   // corretamente em ambas as direções (SELECT e UPDATE/INSERT)
   charset: 'UTF8MB4',
+  timezone: '-03:00',
   waitForConnections: true,
   connectionLimit: 10,
+});
+
+pool.on('connection', (conn) => {
+  conn.query("SET time_zone = '-03:00'");
 });

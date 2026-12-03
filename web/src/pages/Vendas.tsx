@@ -369,6 +369,7 @@ export default function Vendas() {
                       os: (detalhe as any).os_plate ? {
                         plate: (detalhe as any).os_plate,
                         model: (detalhe as any).os_model,
+                        mileage: (detalhe as any).os_mileage ?? null,
                       } : null,
                       itens: (detalhe.itens ?? []).map(i => ({
                         nome: i.nome_produto,

@@ -1203,6 +1203,7 @@ router.get('/vendas', async (req, res) => {
                 ) as nome_cliente,
                 o.plate as os_plate,
                 o.model as os_model,
+                o.mileage as os_mileage,
                 o.id as os_id
          FROM mv_vendas v
          LEFT JOIN cad_clientes c ON c.id = v.id_cliente
@@ -1235,6 +1236,7 @@ router.get('/vendas', async (req, res) => {
                 ) as nome_cliente,
                 o.plate as os_plate,
                 o.model as os_model,
+                o.mileage as os_mileage,
                 o.id as os_id
          FROM mv_vendas v
          LEFT JOIN cad_clientes c ON c.id = v.id_cliente
@@ -1292,6 +1294,7 @@ router.get('/vendas/:controle', async (req, res) => {
               COALESCE(NULLIF(TRIM(c.celular), ''), o.client_phone, '') as celular,
               o.plate as os_plate,
               o.model as os_model,
+              o.mileage as os_mileage,
               o.id as os_id,
               o.total_amount as os_total_amount
        FROM mv_vendas v

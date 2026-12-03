@@ -140,7 +140,7 @@ export default function Pdv() {
   const [showOsModal, setShowOsModal]               = useState(false)
   const [buscaOs, setBuscaOs]                       = useState('')
   const [apenasPendentesOs, setApenasPendentesOs]   = useState(true)
-  const [osImportada, setOsImportada]               = useState<{ id: string; plate: string; model: string } | null>(null)
+  const [osImportada, setOsImportada]               = useState<{ id: string; plate: string; model: string; mileage?: number | null } | null>(null)
   const [importandoOsId, setImportandoOsId]         = useState<string | null>(null)
   const [osFeedback, setOsFeedback]                 = useState<string | null>(null)
   const [osParaExcluir, setOsParaExcluir]           = useState<{
@@ -223,6 +223,7 @@ export default function Pdv() {
         id: dados.order.id,
         plate: dados.order.plate,
         model: dados.order.model,
+        mileage: dados.order.mileage ?? null,
       })
 
       setShowOsModal(false)
@@ -313,6 +314,7 @@ export default function Pdv() {
         os: osImportada ? {
           plate: osImportada.plate,
           model: osImportada.model,
+          mileage: osImportada.mileage,
         } : null,
         itens: cart.length > 0
           ? cart.map(c => ({

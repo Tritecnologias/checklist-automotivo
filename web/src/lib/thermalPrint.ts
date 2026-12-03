@@ -22,6 +22,7 @@ export interface ThermalReceiptData {
   os?: {
     plate: string
     model?: string
+    mileage?: number | null
   } | null
   itens: ThermalReceiptItem[]
   subtotal: number
@@ -217,6 +218,7 @@ export function generateThermalReceiptHtml(dados: ThermalReceiptData): string {
   ${dados.os ? `
     <div class="divider"></div>
     <div><strong>VINCULADO À OS:</strong> ${dados.os.plate} ${dados.os.model ? `(${dados.os.model})` : ''}</div>
+    ${dados.os.mileage != null && Number(dados.os.mileage) > 0 ? `<div><strong>KM ATUAL:</strong> ${Number(dados.os.mileage).toLocaleString('pt-BR')} km</div>` : ''}
   ` : ''}
 
   <div class="divider"></div>
