@@ -161,14 +161,18 @@ router.get('/products', async (req, res) => {
   });
 });
 
+function normalizeProductText(val: unknown): string {
+  return String(val ?? '').replace(/\s+/g, ' ').trim();
+}
+
 async function validateProductUniqueness(params: {
   nome_produto?: string;
   cod_barra?: string;
   excludeId?: number;
   confirmar_nome_duplicado?: boolean;
 }): Promise<{ status: number; code: string; message: string } | null> {
-  const nome = String(params.nome_produto ?? '').trim();
-  const cod = String(params.cod_barra ?? '').trim();
+  const nome = normalizeProductText(params.nome_produto);
+  const cod = normalizeProductText(params.cod_barra);
 
   if (!nome) {
     return { status: 400, code: 'NAME_REQUIRED', message: 'O nome do produto é obrigatório.' };
@@ -196,10 +200,10 @@ async function validateProductUniqueness(params: {
   if (!params.confirmar_nome_duplicado) {
     const sqlNome = params.excludeId
       ? `SELECT id, nome_produto, cod_barra FROM cad_produtos
-         WHERE LOWER(TRIM(nome_produto)) = LOWER(?) AND id <> ?
+         WHERE REGEXP_REPLACE(LOWER(TRIM(nome_produto)), '[[:space:]]+', ' ') = LOWER(?) AND id <> ?
          LIMIT 1`
       : `SELECT id, nome_produto, cod_barra FROM cad_produtos
-         WHERE LOWER(TRIM(nome_produto)) = LOWER(?)
+         WHERE REGEXP_REPLACE(LOWER(TRIM(nome_produto)), '[[:space:]]+', ' ') = LOWER(?)
          LIMIT 1`;
     const nomeParams = params.excludeId ? [nome, params.excludeId] : [nome];
     const [[dupNome]] = await pool.query<any>(sqlNome, nomeParams);
@@ -225,9 +229,12 @@ router.put('/products/:id', async (req, res) => {
     controla_estoque, confirmar_nome_duplicado,
   } = req.body;
 
+  const nomeNorm = normalizeProductText(nome_produto);
+  const codNorm = normalizeProductText(cod_barra);
+
   const dupErr = await validateProductUniqueness({
-    nome_produto,
-    cod_barra,
+    nome_produto: nomeNorm,
+    cod_barra: codNorm,
     excludeId: prodId,
     confirmar_nome_duplicado: Boolean(confirmar_nome_duplicado),
   });
@@ -244,7 +251,7 @@ router.put('/products/:id', async (req, res) => {
        SET nome_produto=?, cod_barra=?, unidade=?, id_tipo=?,
            vr_compra=?, vr_venda=?, vr_venda_2=?, estoque=?, controla_estoque=?
        WHERE id=?`,
-      [nome_produto, cod_barra, unidade, id_tipo, vr_compra, vr_venda, vr_venda_2, estoque, ctrlEstoque, prodId]
+      [nomeNorm, codNorm, unidade, id_tipo, vr_compra, vr_venda, vr_venda_2, estoque, ctrlEstoque, prodId]
     );
   } else {
     await pool.query(
@@ -252,7 +259,7 @@ router.put('/products/:id', async (req, res) => {
        SET nome_produto=?, cod_barra=?, unidade=?, id_tipo=?,
            vr_compra=?, vr_venda=?, vr_venda_2=?, controla_estoque=?
        WHERE id=?`,
-      [nome_produto, cod_barra, unidade, id_tipo, vr_compra, vr_venda, vr_venda_2, ctrlEstoque, prodId]
+      [nomeNorm, codNorm, unidade, id_tipo, vr_compra, vr_venda, vr_venda_2, ctrlEstoque, prodId]
     );
   }
   if (ctrlEstoque === 1 && estoque !== undefined && !isNaN(Number(estoque))) {
@@ -273,9 +280,12 @@ router.post('/products', async (req, res) => {
     controla_estoque, confirmar_nome_duplicado,
   } = req.body;
 
+  const nomeNorm = normalizeProductText(nome_produto);
+  const codNorm = normalizeProductText(cod_barra);
+
   const dupErr = await validateProductUniqueness({
-    nome_produto,
-    cod_barra,
+    nome_produto: nomeNorm,
+    cod_barra: codNorm,
     confirmar_nome_duplicado: Boolean(confirmar_nome_duplicado),
   });
   if (dupErr) {
@@ -292,7 +302,7 @@ router.post('/products', async (req, res) => {
     `INSERT INTO cad_produtos
        (nome_produto, cod_barra, unidade, id_tipo, vr_compra, vr_venda, vr_venda_2, estoque, controla_estoque, inativo)
      VALUES (?,?,?,?,?,?,?,?,?,0)`,
-    [nome_produto, cod_barra, unidade, id_tipo ?? 1, vr_compra ?? 0, vr_venda ?? 0, vr_venda_2 ?? 0, estoqueGlobal, ctrlEstoque]
+    [nomeNorm, codNorm, unidade, id_tipo ?? 1, vr_compra ?? 0, vr_venda ?? 0, vr_venda_2 ?? 0, estoqueGlobal, ctrlEstoque]
   );
   const newId = result.insertId;
   if (ctrlEstoque === 1) {
@@ -671,6 +681,251 @@ router.delete('/product-types/:id', async (req, res) => {
   }
   await pool.query('DELETE FROM cad_produtos_tipo WHERE id = ?', [id]);
   res.status(204).end();
+});
+
+// ── Detecção e Mesclagem de Produtos Duplicados ───────────────────────────────
+router.get('/products/duplicates', async (req, res) => {
+  const mode = String(req.query.mode ?? 'all'); // 'all' | 'name' | 'code'
+
+  try {
+    const groups: Array<{
+      key: string;
+      matchType: 'name' | 'code';
+      label: string;
+      items: any[];
+    }> = [];
+
+    const allIds = new Set<number>();
+    const rawGroups: Array<{ key: string; matchType: 'name' | 'code'; label: string; ids: number[] }> = [];
+
+    if (mode === 'all' || mode === 'name') {
+      const [nameRows] = await pool.query<any>(
+        `SELECT
+           REGEXP_REPLACE(UPPER(TRIM(nome_produto)), '[[:space:]]+', ' ') AS nome_norm,
+           GROUP_CONCAT(id ORDER BY id ASC SEPARATOR ',') AS ids
+         FROM cad_produtos
+         GROUP BY nome_norm
+         HAVING COUNT(*) > 1
+         ORDER BY nome_norm ASC
+         LIMIT 200`
+      );
+      for (const r of nameRows) {
+        const ids = String(r.ids).split(',').map(Number).filter((n: number) => n > 0);
+        if (ids.length > 1) {
+          ids.forEach((id: number) => allIds.add(id));
+          rawGroups.push({
+            key: `name:${r.nome_norm}`,
+            matchType: 'name',
+            label: String(r.nome_norm),
+            ids,
+          });
+        }
+      }
+    }
+
+    if (mode === 'all' || mode === 'code') {
+      const [codeRows] = await pool.query<any>(
+        `SELECT
+           LOWER(TRIM(cod_barra)) AS cod_norm,
+           GROUP_CONCAT(id ORDER BY id ASC SEPARATOR ',') AS ids
+         FROM cad_produtos
+         WHERE cod_barra IS NOT NULL AND TRIM(cod_barra) != ''
+         GROUP BY cod_norm
+         HAVING COUNT(*) > 1
+         ORDER BY cod_norm ASC
+         LIMIT 200`
+      );
+      for (const r of codeRows) {
+        const ids = String(r.ids).split(',').map(Number).filter((n: number) => n > 0);
+        if (ids.length > 1) {
+          ids.forEach((id: number) => allIds.add(id));
+          rawGroups.push({
+            key: `code:${r.cod_norm}`,
+            matchType: 'code',
+            label: String(r.cod_norm),
+            ids,
+          });
+        }
+      }
+    }
+
+    if (allIds.size > 0) {
+      const idList = Array.from(allIds);
+      const [prodRows] = await pool.query<any>(
+        `SELECT id, nome_produto, cod_barra, unidade, vr_compra, vr_venda, estoque, inativo
+         FROM cad_produtos
+         WHERE id IN (?)`,
+        [idList]
+      );
+      const [saldoRows] = await pool.query<any>(
+        `SELECT pst.produto_id, pst.tenant_id, t.nome AS loja_nome, pst.saldo, pst.inativo, pst.excluido
+         FROM produto_saldo_tenant pst
+         JOIN tenants t ON t.id = pst.tenant_id
+         WHERE pst.produto_id IN (?)
+         ORDER BY pst.tenant_id ASC`,
+        [idList]
+      );
+
+      const saldoMap = new Map<number, Array<{ tenant_id: number; loja_nome: string; saldo: number; inativo: number; excluido: number }>>();
+      for (const s of saldoRows) {
+        const pid = Number(s.produto_id);
+        if (!saldoMap.has(pid)) saldoMap.set(pid, []);
+        saldoMap.get(pid)!.push({
+          tenant_id: Number(s.tenant_id),
+          loja_nome: String(s.loja_nome),
+          saldo: Number(s.saldo ?? 0),
+          inativo: Number(s.inativo ?? 0),
+          excluido: Number(s.excluido ?? 0),
+        });
+      }
+
+      const prodMap = new Map<number, any>();
+      for (const p of prodRows) {
+        const pid = Number(p.id);
+        prodMap.set(pid, {
+          id: pid,
+          nome_produto: p.nome_produto,
+          cod_barra: p.cod_barra ?? '',
+          unidade: p.unidade ?? 'UN',
+          vr_compra: Number(p.vr_compra ?? 0),
+          vr_venda: Number(p.vr_venda ?? 0),
+          estoque: Number(p.estoque ?? 0),
+          inativo: Number(p.inativo ?? 0),
+          saldos: saldoMap.get(pid) ?? [],
+        });
+      }
+
+      for (const rg of rawGroups) {
+        const items = rg.ids.map(id => prodMap.get(id)).filter(Boolean);
+        if (items.length > 1) {
+          groups.push({
+            key: rg.key,
+            matchType: rg.matchType,
+            label: rg.label,
+            items,
+          });
+        }
+      }
+    }
+
+    res.json({
+      groups,
+      summary: {
+        totalGroups: groups.length,
+        byName: groups.filter(g => g.matchType === 'name').length,
+        byCode: groups.filter(g => g.matchType === 'code').length,
+      },
+    });
+  } catch (err: any) {
+    console.error('[duplicates] Erro ao buscar duplicados:', err);
+    res.status(500).json({ message: err?.message || 'Erro ao buscar produtos duplicados' });
+  }
+});
+
+router.post('/products/merge', async (req, res) => {
+  const primaryId = Number(req.body?.primaryId);
+  const rawDupIds: unknown[] = Array.isArray(req.body?.duplicateIds) ? req.body.duplicateIds : [];
+  const duplicateIds = Array.from(new Set(
+    rawDupIds.map(Number).filter(id => Number.isInteger(id) && id > 0 && id !== primaryId)
+  ));
+
+  if (!Number.isInteger(primaryId) || primaryId <= 0 || duplicateIds.length === 0) {
+    res.status(400).json({ message: 'Informe um produto principal e ao menos um duplicado para mesclar.' });
+    return;
+  }
+
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+
+    const [[primaryProd]] = await conn.query<any>(
+      'SELECT id, nome_produto, estoque FROM cad_produtos WHERE id = ? FOR UPDATE',
+      [primaryId]
+    );
+    if (!primaryProd) {
+      await conn.rollback();
+      res.status(404).json({ message: 'Produto principal não encontrado.' });
+      return;
+    }
+
+    for (const dupId of duplicateIds) {
+      const [[dupProd]] = await conn.query<any>(
+        'SELECT id, estoque, inativo FROM cad_produtos WHERE id = ? FOR UPDATE',
+        [dupId]
+      );
+      if (!dupProd) continue;
+
+      const [dupSaldos] = await conn.query<any>(
+        'SELECT tenant_id, saldo, inativo FROM produto_saldo_tenant WHERE produto_id = ?',
+        [dupId]
+      );
+
+      // Migra/soma saldos por tenant para o produto principal
+      for (const s of dupSaldos as any[]) {
+        await conn.query(
+          `INSERT INTO produto_saldo_tenant (produto_id, tenant_id, saldo, inativo, excluido)
+           VALUES (?, ?, ?, ?, 0)
+           ON DUPLICATE KEY UPDATE
+             saldo = produto_saldo_tenant.saldo + VALUES(saldo),
+             excluido = 0`,
+          [primaryId, Number(s.tenant_id), Number(s.saldo ?? 0), Number(s.inativo ?? 0)]
+        );
+      }
+
+      // Caso o duplicado tenha saldo legado na loja 1 sem registro em produto_saldo_tenant
+      const hasTenant1 = (dupSaldos as any[]).some(s => Number(s.tenant_id) === 1);
+      if (!hasTenant1 && Number(dupProd.estoque ?? 0) > 0) {
+        await conn.query(
+          `INSERT INTO produto_saldo_tenant (produto_id, tenant_id, saldo, inativo, excluido)
+           VALUES (?, 1, ?, ?, 0)
+           ON DUPLICATE KEY UPDATE
+             saldo = produto_saldo_tenant.saldo + VALUES(saldo),
+             excluido = 0`,
+          [primaryId, Number(dupProd.estoque), Number(dupProd.inativo ?? 0)]
+        );
+      }
+
+      await conn.query('DELETE FROM produto_saldo_tenant WHERE produto_id = ?', [dupId]);
+
+      // Reaponta históricos e vínculos
+      await conn.query('UPDATE mv_vendas_movimento SET id_produto = ? WHERE id_produto = ?', [primaryId, dupId]);
+      await conn.query('UPDATE estoque_movimentacoes SET produto_id = ? WHERE produto_id = ?', [primaryId, dupId]);
+      await conn.query('UPDATE os_order_items SET product_id = ? WHERE product_id = ?', [primaryId, dupId]);
+
+      await conn.query(
+        'INSERT IGNORE INTO produto_instalacao (produto_id, instalacao_id) SELECT ?, instalacao_id FROM produto_instalacao WHERE produto_id = ?',
+        [primaryId, dupId]
+      );
+      await conn.query('DELETE FROM produto_instalacao WHERE produto_id = ?', [dupId]);
+
+      await conn.query(
+        'UPDATE IGNORE cad_produtos_fornecedores SET id_produto = ? WHERE id_produto = ?',
+        [primaryId, dupId]
+      );
+      await conn.query('DELETE FROM cad_produtos_fornecedores WHERE id_produto = ?', [dupId]);
+
+      // Remove o produto duplicado
+      await conn.query('DELETE FROM cad_produtos WHERE id = ?', [dupId]);
+    }
+
+    // Sincroniza cad_produtos.estoque com o saldo da loja 1 (matriz)
+    const [[t1Saldo]] = await conn.query<any>(
+      'SELECT saldo FROM produto_saldo_tenant WHERE produto_id = ? AND tenant_id = 1',
+      [primaryId]
+    );
+    if (t1Saldo) {
+      await conn.query('UPDATE cad_produtos SET estoque = ? WHERE id = ?', [Number(t1Saldo.saldo ?? 0), primaryId]);
+    }
+
+    await conn.commit();
+    res.json({ ok: true, primaryId, mergedIds: duplicateIds });
+  } catch (err: any) {
+    await conn.rollback();
+    console.error('[merge] Erro ao mesclar produtos:', err);
+    res.status(500).json({ message: err?.message || 'Erro ao mesclar produtos' });
+  } finally {
+    conn.release();
+  }
 });
 
 export default router;

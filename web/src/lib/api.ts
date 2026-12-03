@@ -805,6 +805,37 @@ export const adminApi = {
     adminRequest(`/admin/products/${id}/toggle`, { method: 'PATCH' }),
   deleteProduct: (id: number) =>
     adminRequest(`/admin/products/${id}`, { method: 'DELETE' }),
+  getProductDuplicates: (mode: 'all' | 'name' | 'code' = 'all') =>
+    adminRequest<{
+      groups: Array<{
+        key: string
+        matchType: 'name' | 'code'
+        label: string
+        items: Array<{
+          id: number
+          nome_produto: string
+          cod_barra: string
+          unidade: string
+          vr_compra: number
+          vr_venda: number
+          estoque: number
+          inativo: number
+          saldos: Array<{
+            tenant_id: number
+            loja_nome: string
+            saldo: number
+            inativo: number
+            excluido: number
+          }>
+        }>
+      }>
+      summary: { totalGroups: number; byName: number; byCode: number }
+    }>(`/admin/products/duplicates?mode=${encodeURIComponent(mode)}`),
+  mergeProducts: (primaryId: number, duplicateIds: number[]) =>
+    adminRequest<{ ok: true; primaryId: number; mergedIds: number[] }>('/admin/products/merge', {
+      method: 'POST',
+      body: JSON.stringify({ primaryId, duplicateIds }),
+    }),
   ajustarEstoque: (
     id: number,
     tipo: 'entrada' | 'saida' | 'ajuste',
