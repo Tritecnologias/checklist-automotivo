@@ -29,7 +29,10 @@ router.get('/', async (req: Request, res: Response) => {
   }
 
   try {
-    const like = `%${search}%`;
+    const terms = search.split(/\s+/).filter(Boolean);
+    const termClauses = terms.map(() => '(p.nome_produto LIKE ? OR p.cod_barra LIKE ?)').join(' AND ');
+    const termParams = terms.flatMap(t => [`%${t}%`, `%${t}%`]);
+
     const [rows] = await pool.query<any>(
       `SELECT
          p.id,
@@ -44,10 +47,10 @@ router.get('/', async (req: Request, res: Response) => {
        LEFT JOIN produto_saldo_tenant pst ON pst.produto_id = p.id AND pst.tenant_id = ?
        WHERE COALESCE(pst.inativo, p.inativo) = 0
          AND COALESCE(pst.excluido, 0) = 0
-         AND (p.nome_produto LIKE ? OR p.cod_barra LIKE ?)
+         AND (${termClauses})
        ORDER BY p.nome_produto
        LIMIT 30`,
-      [tenantId, tenantId, like, like],
+      [tenantId, tenantId, ...termParams],
     );
 
     const products = (rows as Record<string, unknown>[]).map(r => ({

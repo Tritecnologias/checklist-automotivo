@@ -250,8 +250,10 @@ export const api = {
 
   // ─── Catálogo ──────────────────────────────────────────────────────────────
 
-  searchCatalog: (search: string) =>
-    request<CatalogItem[]>(`/items?search=${encodeURIComponent(search)}`),
+  searchCatalog: (search: string, tenantId?: number | null) =>
+    request<CatalogItem[]>(`/items?search=${encodeURIComponent(search)}`, {
+      ...(tenantId && tenantId > 0 ? { headers: { 'x-tenant-id': String(tenantId) } } : {}),
+    }),
 
   // ─── Itens da Ordem ────────────────────────────────────────────────────────
 

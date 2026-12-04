@@ -103,11 +103,14 @@ export default function OrderScreen() {
   const {
     data: searchResults,
     isFetching: searching,
+    isError: searchIsError,
+    error: searchError,
+    refetch: refetchSearch,
   } = useQuery({
-    queryKey: ['catalog', debouncedSearch],
-    queryFn: () => api.searchCatalog(debouncedSearch),
+    queryKey: ['catalog', targetTenantId ?? 'default', debouncedSearch],
+    queryFn: () => api.searchCatalog(debouncedSearch, targetTenantId),
     enabled: debouncedSearch.length >= 2,
-    placeholderData: (prev) => prev ?? [],
+    staleTime: 30_000,
   });
 
   // ─── Flag de OS encerrada ─────────────────────────────────────────────────────
@@ -931,7 +934,19 @@ export default function OrderScreen() {
             {/* Resultados de busca embutidos com altura máxima e rolagem aninhada */}
             {showSearchResults && (
               <View className="mt-2 rounded-xl overflow-hidden border border-slate-700 bg-slate-800 shadow-xl">
-                {(searchResults ?? []).length === 0 && !searching ? (
+                {searchIsError ? (
+                  <View className="py-5 px-4 items-center gap-2">
+                    <Text className="text-red-400 text-xs text-center">
+                      Erro ao buscar produtos: {(searchError as Error)?.message || 'Falha de conexão'}
+                    </Text>
+                    <TouchableOpacity
+                      onPress={() => refetchSearch()}
+                      className="px-3 py-1.5 rounded-lg bg-slate-700"
+                    >
+                      <Text className="text-xs font-semibold text-white">Tentar novamente</Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : (searchResults ?? []).length === 0 && !searching ? (
                   <View className="py-5 items-center">
                     <Text className="text-slate-400 text-xs">
                       Nenhum item encontrado para &ldquo;{debouncedSearch}&rdquo;
