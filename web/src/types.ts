@@ -335,6 +335,23 @@ export interface ClienteHistorico {
     uf?: string | null
     inativo?: number
   }
+  resumo_veiculo?: {
+    ultimo_km: number | null
+    ultimo_km_data: string | null
+    ultimo_km_os_id: string | null
+    ultima_troca_oleo_motor: {
+      km: number
+      data: string
+      descricao: string
+      os_id: string
+    } | null
+    ultima_troca_oleo_cambio: {
+      km: number
+      data: string
+      descricao: string
+      os_id: string
+    } | null
+  }
   vendas: {
     controle: string
     data: string
@@ -364,6 +381,8 @@ export interface ClienteHistorico {
     tenantId?: number
     nomeLoja?: string | null
     vendaControle?: string | null
+    temTrocaOleo?: boolean
+    trocaOleoTipos?: ('motor' | 'cambio')[]
     itens?: {
       id: number
       order_id: string
@@ -693,6 +712,8 @@ export interface CrmManutencaoPreventivaItem {
   meses_sem_visita: number
   km_ultima_visita: number
   km_estimado_atual: number | null
+  ultima_troca_oleo_motor?: { km: number; data: string; descricao: string } | null
+  ultima_troca_oleo_cambio?: { km: number; data: string; descricao: string } | null
   status_manutencao: 'em_dia' | 'proximo' | 'vencido' | 'inativo'
   servicos_recentes: string[]
   categoria_servico: 'oleo' | 'alinhamento' | 'freio' | 'geral'

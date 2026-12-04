@@ -428,6 +428,43 @@ export default function CrmManutencoes() {
 
                     {/* Serviços Anteriores e Recomendação */}
                     <div className="space-y-1.5 text-xs">
+                      {(c.ultima_troca_oleo_motor || c.ultima_troca_oleo_cambio) && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {c.ultima_troca_oleo_motor && (
+                            <span
+                              className="inline-flex items-center gap-1 bg-amber-950/40 text-amber-200 border border-amber-700/40 text-[10px] px-2 py-0.5 rounded-md"
+                              title={c.ultima_troca_oleo_motor.descricao}
+                            >
+                              <span>🛢️ Óleo Motor:</span>
+                              <strong className="font-mono text-white">
+                                {c.ultima_troca_oleo_motor.km > 0
+                                  ? `${c.ultima_troca_oleo_motor.km.toLocaleString('pt-BR')} km`
+                                  : 'KM n/i'}
+                              </strong>
+                              <span className="text-amber-300/80">
+                                ({new Date(c.ultima_troca_oleo_motor.data).toLocaleDateString('pt-BR')})
+                              </span>
+                            </span>
+                          )}
+                          {c.ultima_troca_oleo_cambio && (
+                            <span
+                              className="inline-flex items-center gap-1 bg-blue-950/40 text-blue-200 border border-blue-700/40 text-[10px] px-2 py-0.5 rounded-md"
+                              title={c.ultima_troca_oleo_cambio.descricao}
+                            >
+                              <span>🛢️ Óleo Câmbio:</span>
+                              <strong className="font-mono text-white">
+                                {c.ultima_troca_oleo_cambio.km > 0
+                                  ? `${c.ultima_troca_oleo_cambio.km.toLocaleString('pt-BR')} km`
+                                  : 'KM n/i'}
+                              </strong>
+                              <span className="text-blue-300/80">
+                                ({new Date(c.ultima_troca_oleo_cambio.data).toLocaleDateString('pt-BR')})
+                              </span>
+                            </span>
+                          )}
+                        </div>
+                      )}
+
                       {c.servicos_recentes.length > 0 && (
                         <div className="flex flex-wrap items-center gap-1">
                           <span className="text-[10px] text-slate-500 uppercase font-semibold mr-1">Últimos itens:</span>

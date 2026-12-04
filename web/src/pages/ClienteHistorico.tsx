@@ -13,6 +13,8 @@ import {
   ExternalLink,
   Receipt,
   Wrench,
+  Gauge,
+  Droplets,
   X,
 } from 'lucide-react'
 import { erpApi, tenantsApi } from '../lib/api'
@@ -45,7 +47,7 @@ function buildPrintHtml(
   detalhesPorControle: Record<string, Venda>,
   filtrosInfo?: string
 ) {
-  const { cliente, vendas, os } = data
+  const { cliente, vendas, os, resumo_veiculo } = data
   const now = new Date().toLocaleDateString('pt-BR', {
     day: '2-digit', month: '2-digit', year: 'numeric',
     hour: '2-digit', minute: '2-digit',
@@ -97,6 +99,7 @@ function buildPrintHtml(
             <th style="text-align:left">OS / Placa</th>
             <th style="text-align:left">Loja</th>
             <th style="text-align:left">Modelo</th>
+            <th style="text-align:right">KM</th>
             <th style="text-align:left">Data</th>
             <th style="text-align:left">Status</th>
             <th style="text-align:right">Peças</th>
@@ -143,13 +146,14 @@ function buildPrintHtml(
                 <td><span class="mono">#${o.id.split('-')[0].toUpperCase()}</span><br><span class="placa">${o.plate}</span>${o.clientName && o.clientName.toLowerCase() !== cliente.nome.toLowerCase() ? `<br><small style="color:#666">OS: ${o.clientName}</small>` : ''}</td>
                 <td>${o.nomeLoja || '—'}</td>
                 <td>${o.model || '—'}</td>
+                <td style="text-align:right" class="mono">${o.mileage > 0 ? `${o.mileage.toLocaleString('pt-BR')} km` : '—'}</td>
                 <td>${formatDate(o.createdAt)}</td>
                 <td>${STATUS_LABEL[o.status] ?? o.status}</td>
                 <td style="text-align:right">${currency(o.partsAmount ?? Math.max(0, o.total - o.laborAmount))}</td>
                 <td style="text-align:right">${currency(o.laborAmount)}</td>
                 <td style="text-align:right;font-weight:600">${currency(o.total)}</td>
               </tr>
-              ${itensHtml ? `<tr><td colspan="8" style="padding:0">${itensHtml}</td></tr>` : ''}`
+              ${itensHtml ? `<tr><td colspan="9" style="padding:0">${itensHtml}</td></tr>` : ''}`
             }).join('')}
           </tbody>
         </table>`
@@ -227,11 +231,14 @@ function buildPrintHtml(
       ${cliente.telefone ? `<p class="sub">${cliente.telefone}</p>` : ''}
       ${cliente.cpf_cnpj ? `<p class="sub">${cliente.cpf_cnpj}</p>` : ''}
     </div>
-    ${cliente.placa || cliente.modelo ? `
+    ${cliente.placa || cliente.modelo || resumo_veiculo?.ultimo_km ? `
     <div class="info-block">
       <p class="label">Veículo</p>
       ${cliente.placa ? `<p class="value"><span class="placa-badge">${cliente.placa}</span></p>` : ''}
       ${cliente.modelo ? `<p class="sub" style="margin-top:4px">${cliente.modelo}</p>` : ''}
+      ${resumo_veiculo?.ultimo_km ? `<p class="sub" style="margin-top:4px"><strong>Último KM:</strong> ${resumo_veiculo.ultimo_km.toLocaleString('pt-BR')} km (${resumo_veiculo.ultimo_km_data ? formatDate(resumo_veiculo.ultimo_km_data) : '—'})</p>` : ''}
+      ${resumo_veiculo?.ultima_troca_oleo_motor ? `<p class="sub" style="margin-top:2px"><strong>Últ. Óleo Motor:</strong> ${resumo_veiculo.ultima_troca_oleo_motor.km > 0 ? `${resumo_veiculo.ultima_troca_oleo_motor.km.toLocaleString('pt-BR')} km` : 'KM n/i'} (${formatDate(resumo_veiculo.ultima_troca_oleo_motor.data)})</p>` : ''}
+      ${resumo_veiculo?.ultima_troca_oleo_cambio ? `<p class="sub" style="margin-top:2px"><strong>Últ. Óleo Câmbio:</strong> ${resumo_veiculo.ultima_troca_oleo_cambio.km > 0 ? `${resumo_veiculo.ultima_troca_oleo_cambio.km.toLocaleString('pt-BR')} km` : 'KM n/i'} (${formatDate(resumo_veiculo.ultima_troca_oleo_cambio.data)})</p>` : ''}
     </div>` : ''}
     <div class="info-block">
       <p class="label">Total em Compras ERP</p>
@@ -459,8 +466,16 @@ function OsRow({
               </span>
             )}
           </div>
-          <div className="flex items-center gap-1.5 mt-0.5 pl-5">
+          <div className="flex items-center gap-1.5 mt-0.5 pl-5 flex-wrap">
             <span className="text-xs text-amber-400 font-mono font-semibold">{o.plate}</span>
+            {o.temTrocaOleo && (
+              <span
+                className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-700/40 font-semibold"
+                title="OS com serviço de troca de óleo"
+              >
+                🛢️ Óleo{o.trocaOleoTipos?.includes('cambio') ? ' (Câmbio)' : ''}
+              </span>
+            )}
           </div>
           {o.clientName && o.clientName.trim() && clienteNome && o.clientName.toLowerCase() !== clienteNome.toLowerCase() && (
             <p className="text-[10px] text-slate-400 mt-1 ml-5 flex items-center gap-1 font-medium bg-slate-800 px-1.5 py-0.5 rounded border border-slate-700 w-fit" title="Nome do cliente na OS">
@@ -478,6 +493,13 @@ function OsRow({
           )}
         </td>
         <td className="px-4 py-3 text-slate-300 text-xs font-medium">{o.model || '—'}</td>
+        <td className="px-4 py-3 text-right text-xs font-mono">
+          {o.mileage > 0 ? (
+            <span className="text-slate-200 font-semibold">{o.mileage.toLocaleString('pt-BR')} km</span>
+          ) : (
+            <span className="text-slate-600">—</span>
+          )}
+        </td>
         <td className="px-4 py-3 text-slate-400 text-xs">{formatDate(o.createdAt)}</td>
         <td className="px-4 py-3">
           <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${STATUS_CLASS[o.status] ?? STATUS_CLASS.closed}`}>
@@ -497,7 +519,7 @@ function OsRow({
 
       {isOpen && (
         <tr>
-          <td colSpan={8} className="bg-slate-950 px-0 py-0">
+          <td colSpan={9} className="bg-slate-950 px-0 py-0">
             {!temItens ? (
               <p className="px-10 py-3 text-slate-500 text-xs">Nenhum serviço ou produto detalhado registrado nesta OS.</p>
             ) : (
@@ -596,6 +618,7 @@ export default function ClienteHistorico() {
   const [editModalOpen, setEditModalOpen] = useState(false)
   const [forceOpenVendas, setForceOpenVendas] = useState(false)
   const [forceOpenOs, setForceOpenOs] = useState(false)
+  const [apenasTrocaOleo, setApenasTrocaOleo] = useState(false)
 
   // Debounce do campo de busca rápida
   useEffect(() => {
@@ -777,7 +800,8 @@ export default function ClienteHistorico() {
     )
   }
 
-  const { cliente, vendas, os } = data
+  const { cliente, vendas, os, resumo_veiculo } = data
+  const osExibidas = apenasTrocaOleo ? os.filter(o => o.temTrocaOleo) : os
   const totalCompras = vendas.reduce((s, v) => s + v.total, 0)
   const totalOs = os.reduce((s, o) => s + o.total, 0)
 
@@ -846,8 +870,8 @@ export default function ClienteHistorico() {
             )}
           </div>
 
-          {(cliente.placa || cliente.modelo) && (
-            <div>
+          {(cliente.placa || cliente.modelo || resumo_veiculo?.ultimo_km) && (
+            <div className="min-w-[200px]">
               <p className="text-xs text-slate-500 uppercase tracking-wider mb-1 font-semibold">Veículo Cadastrado</p>
               {cliente.placa && (
                 <span className="font-mono text-base bg-slate-800 text-amber-400 px-3 py-1 rounded-lg border border-slate-700 font-bold tracking-wider mr-2 inline-block">
@@ -855,7 +879,63 @@ export default function ClienteHistorico() {
                 </span>
               )}
               {cliente.modelo && (
-                <p className="text-sm text-slate-400 mt-2 font-medium">{cliente.modelo}</p>
+                <p className="text-sm text-slate-300 mt-2 font-medium">{cliente.modelo}</p>
+              )}
+              <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800/90 border border-slate-700 text-xs">
+                  <Gauge className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span className="text-slate-400">Último KM:</span>
+                  {resumo_veiculo?.ultimo_km ? (
+                    <span className="font-mono font-bold text-white">
+                      {resumo_veiculo.ultimo_km.toLocaleString('pt-BR')} km
+                      {resumo_veiculo.ultimo_km_data && (
+                        <span className="text-slate-400 font-normal ml-1">
+                          ({formatDate(resumo_veiculo.ultimo_km_data)})
+                        </span>
+                      )}
+                    </span>
+                  ) : (
+                    <span className="text-slate-500 italic">Não informado</span>
+                  )}
+                </div>
+              </div>
+              {(resumo_veiculo?.ultima_troca_oleo_motor || resumo_veiculo?.ultima_troca_oleo_cambio) && (
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {resumo_veiculo.ultima_troca_oleo_motor && (
+                    <div
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-950/35 border border-amber-700/40 text-[11px] text-amber-200"
+                      title={resumo_veiculo.ultima_troca_oleo_motor.descricao}
+                    >
+                      <Droplets className="w-3 h-3 text-amber-400 shrink-0" />
+                      <span>Óleo Motor:</span>
+                      <strong className="font-mono text-white">
+                        {resumo_veiculo.ultima_troca_oleo_motor.km > 0
+                          ? `${resumo_veiculo.ultima_troca_oleo_motor.km.toLocaleString('pt-BR')} km`
+                          : 'KM n/i'}
+                      </strong>
+                      <span className="text-amber-300/80">
+                        ({formatDate(resumo_veiculo.ultima_troca_oleo_motor.data)})
+                      </span>
+                    </div>
+                  )}
+                  {resumo_veiculo.ultima_troca_oleo_cambio && (
+                    <div
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-950/35 border border-blue-700/40 text-[11px] text-blue-200"
+                      title={resumo_veiculo.ultima_troca_oleo_cambio.descricao}
+                    >
+                      <Droplets className="w-3 h-3 text-blue-400 shrink-0" />
+                      <span>Óleo Câmbio:</span>
+                      <strong className="font-mono text-white">
+                        {resumo_veiculo.ultima_troca_oleo_cambio.km > 0
+                          ? `${resumo_veiculo.ultima_troca_oleo_cambio.km.toLocaleString('pt-BR')} km`
+                          : 'KM n/i'}
+                      </strong>
+                      <span className="text-blue-300/80">
+                        ({formatDate(resumo_veiculo.ultima_troca_oleo_cambio.data)})
+                      </span>
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           )}
@@ -1117,11 +1197,25 @@ export default function ClienteHistorico() {
               <Wrench className="w-4 h-4 text-blue-400" />
               <h2 className="text-lg font-bold text-white tracking-tight">
                 Ordens de Serviço — App
-                <span className="ml-2 text-sm font-normal text-slate-500 font-mono">({os.length})</span>
+                <span className="ml-2 text-sm font-normal text-slate-500 font-mono">({osExibidas.length})</span>
               </h2>
             </div>
-            <div className="flex items-center gap-3">
-              {os.length > 0 && (
+            <div className="flex items-center gap-2 flex-wrap">
+              {os.some(o => o.temTrocaOleo) && (
+                <button
+                  type="button"
+                  onClick={() => setApenasTrocaOleo(v => !v)}
+                  className={`text-xs font-semibold transition-colors py-1 px-2.5 rounded-lg border flex items-center gap-1.5 ${
+                    apenasTrocaOleo
+                      ? 'bg-amber-600 text-white border-amber-500 shadow-sm'
+                      : 'bg-amber-950/30 text-amber-300 border-amber-800/40 hover:bg-amber-900/40'
+                  }`}
+                >
+                  <Droplets className="w-3.5 h-3.5" />
+                  <span>Apenas Troca de Óleo</span>
+                </button>
+              )}
+              {osExibidas.length > 0 && (
                 <button
                   type="button"
                   onClick={() => setForceOpenOs(o => !o)}
@@ -1138,13 +1232,16 @@ export default function ClienteHistorico() {
             </div>
           </div>
 
-          {os.length === 0 ? (
+          {osExibidas.length === 0 ? (
             <div className="bg-slate-900 rounded-2xl border border-slate-800 p-8 text-center text-slate-500 text-sm space-y-1">
               <p>Nenhuma Ordem de Serviço encontrada para os filtros selecionados.</p>
-              {hasActiveFilters && (
+              {(hasActiveFilters || apenasTrocaOleo) && (
                 <button
                   type="button"
-                  onClick={handleResetFilters}
+                  onClick={() => {
+                    handleResetFilters()
+                    setApenasTrocaOleo(false)
+                  }}
                   className="text-xs text-blue-400 hover:underline mt-1"
                 >
                   Limpar filtros para ver todo o histórico
@@ -1159,6 +1256,7 @@ export default function ClienteHistorico() {
                     <th className="px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider">OS / Placa</th>
                     <th className="px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider">Loja</th>
                     <th className="px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider">Modelo</th>
+                    <th className="px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider text-right">KM</th>
                     <th className="px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider">Data</th>
                     <th className="px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider">Status</th>
                     <th className="px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider text-right">Peças</th>
@@ -1167,7 +1265,7 @@ export default function ClienteHistorico() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800">
-                  {os.map(o => (
+                  {osExibidas.map(o => (
                     <OsRow key={o.id} o={o} clienteNome={cliente.nome} forceOpen={forceOpenOs} />
                   ))}
                 </tbody>

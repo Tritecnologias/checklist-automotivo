@@ -3930,6 +3930,40 @@ router.delete('/clientes/:id', requireManagerUp, async (req, res) => {
   }
 });
 
+function classifyOilChangeItem(desc: string): 'motor' | 'cambio' | null {
+  const s = String(desc || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+  const hasOilKeyword =
+    s.includes('oleo') ||
+    s.includes('lubrific') ||
+    s.includes('troca de oleo') ||
+    s.includes('filtro de oleo') ||
+    s.includes('atf');
+
+  if (!hasOilKeyword) return null;
+
+  // Ignora fluidos que não são de motor/câmbio (freio, direção hidráulica)
+  if (s.includes('freio') || s.includes('direcao') || s.includes('hidraulic')) {
+    return null;
+  }
+
+  if (
+    s.includes('cambio') ||
+    s.includes('transmiss') ||
+    s.includes('cvt') ||
+    s.includes('dsg') ||
+    s.includes('atf') ||
+    s.includes('diferencial')
+  ) {
+    return 'cambio';
+  }
+
+  return 'motor';
+}
+
 router.get('/clientes/:id/historico', requireManagerUp, async (req, res) => {
   try {
     const [[cliente]] = await pool.query<any>(
@@ -4151,6 +4185,11 @@ router.get('/clientes/:id/historico', requireManagerUp, async (req, res) => {
         const laborAmount = Number(o.labor_amount ?? 0);
         const partsAmount = Math.max(0, totalAmount - laborAmount);
         const oItems = itemsByOrderId.get(String(o.id)) || [];
+        const oilTypesSet = new Set<'motor' | 'cambio'>();
+        for (const it of oItems) {
+          const t = classifyOilChangeItem(it.description);
+          if (t) oilTypesSet.add(t);
+        }
         return {
           id: o.id,
           plate: o.plate,
@@ -4168,9 +4207,72 @@ router.get('/clientes/:id/historico', requireManagerUp, async (req, res) => {
           vendaControle: o.venda_controle || null,
           tenantId: o.tenant_id ? Number(o.tenant_id) : undefined,
           nomeLoja: o.nome_loja || null,
+          temTrocaOleo: oilTypesSet.size > 0,
+          trocaOleoTipos: [...oilTypesSet],
           itens: oItems,
         };
       });
+    }
+
+    // 1b. Resumo de KM e última troca de óleo (independente de filtros de data/tipo)
+    let ultimoKmInfo: { km: number; data: string; os_id: string } | null = null;
+    let ultimaTrocaOleoMotor: { km: number; data: string; descricao: string; os_id: string } | null = null;
+    let ultimaTrocaOleoCambio: { km: number; data: string; descricao: string; os_id: string } | null = null;
+
+    try {
+      const [[kmRow]] = await pool.query<any>(
+        `SELECT o.id, o.mileage, COALESCE(o.closed_at, o.created_at) AS data_ref
+         FROM os_orders o
+         WHERE (${osBaseWhere.join(' OR ')}) AND COALESCE(o.mileage, 0) > 0
+         ORDER BY COALESCE(o.closed_at, o.created_at) DESC
+         LIMIT 1`,
+        osBaseParams
+      );
+      if (kmRow) {
+        ultimoKmInfo = {
+          km: Number(kmRow.mileage),
+          data: kmRow.data_ref,
+          os_id: String(kmRow.id),
+        };
+      }
+
+      const [oilRows] = await pool.query<any>(
+        `SELECT o.id, COALESCE(o.mileage, 0) AS mileage, COALESCE(o.closed_at, o.created_at) AS data_ref, oi.description
+         FROM os_orders o
+         JOIN os_order_items oi ON oi.order_id = o.id
+         WHERE (${osBaseWhere.join(' OR ')})
+           AND (
+             LOWER(oi.description) LIKE '%oleo%'
+             OR LOWER(oi.description) LIKE '%óleo%'
+             OR LOWER(oi.description) LIKE '%lubrific%'
+             OR LOWER(oi.description) LIKE '%atf%'
+           )
+         ORDER BY COALESCE(o.closed_at, o.created_at) DESC, (COALESCE(o.mileage, 0) > 0) DESC
+         LIMIT 50`,
+        osBaseParams
+      );
+
+      for (const r of (oilRows || []) as any[]) {
+        const tipo = classifyOilChangeItem(r.description);
+        if (tipo === 'motor' && !ultimaTrocaOleoMotor) {
+          ultimaTrocaOleoMotor = {
+            km: Number(r.mileage || 0),
+            data: r.data_ref,
+            descricao: String(r.description || ''),
+            os_id: String(r.id),
+          };
+        } else if (tipo === 'cambio' && !ultimaTrocaOleoCambio) {
+          ultimaTrocaOleoCambio = {
+            km: Number(r.mileage || 0),
+            data: r.data_ref,
+            descricao: String(r.description || ''),
+            os_id: String(r.id),
+          };
+        }
+        if (ultimaTrocaOleoMotor && ultimaTrocaOleoCambio) break;
+      }
+    } catch (kmErr) {
+      console.warn('Aviso ao calcular resumo de KM/troca de óleo:', kmErr);
     }
 
     // 2. Condições de busca para Vendas no ERP
@@ -4265,6 +4367,13 @@ router.get('/clientes/:id/historico', requireManagerUp, async (req, res) => {
         cidade: cliente.cidade || null,
         uf: cliente.uf || null,
         inativo: Number(cliente.inativo || 0),
+      },
+      resumo_veiculo: {
+        ultimo_km: ultimoKmInfo?.km ?? null,
+        ultimo_km_data: ultimoKmInfo?.data ?? null,
+        ultimo_km_os_id: ultimoKmInfo?.os_id ?? null,
+        ultima_troca_oleo_motor: ultimaTrocaOleoMotor,
+        ultima_troca_oleo_cambio: ultimaTrocaOleoCambio,
       },
       vendas: finalVendas,
       os,
@@ -5238,7 +5347,8 @@ router.get('/crm/manutencoes-preventivas', requireManagerUp, async (req, res) =>
          COALESCE(SUM(o.total_amount), 0) as total_gasto,
          MAX(COALESCE(o.closed_at, o.created_at)) as data_ultima_visita,
          SUBSTRING_INDEX(GROUP_CONCAT(o.id ORDER BY COALESCE(o.closed_at, o.created_at) DESC), ',', 1) as ultima_os_id,
-         SUBSTRING_INDEX(GROUP_CONCAT(COALESCE(o.mileage, 0) ORDER BY COALESCE(o.closed_at, o.created_at) DESC), ',', 1) as km_ultima_os
+         SUBSTRING_INDEX(GROUP_CONCAT(COALESCE(o.mileage, 0) ORDER BY COALESCE(o.closed_at, o.created_at) DESC), ',', 1) as km_ultima_os,
+         SUBSTRING_INDEX(GROUP_CONCAT(CASE WHEN COALESCE(o.mileage, 0) > 0 THEN o.mileage END ORDER BY COALESCE(o.closed_at, o.created_at) DESC), ',', 1) as km_ultimo_valido
        FROM os_orders o
        LEFT JOIN cad_clientes c ON c.id = o.client_id
        LEFT JOIN tenants t ON t.id = o.tenant_id
@@ -5269,6 +5379,50 @@ router.get('/crm/manutencoes-preventivas', requireManagerUp, async (req, res) =>
       }
     }
 
+    // Busca a última troca de óleo (motor e câmbio) por placa/loja em todo o histórico de OS
+    const oilMotorMap = new Map<string, { km: number; data: string; descricao: string }>();
+    const oilCambioMap = new Map<string, { km: number; data: string; descricao: string }>();
+    try {
+      const [oilRows] = await pool.query<any>(
+        `SELECT
+           UPPER(REPLACE(REPLACE(o.plate, '-', ''), ' ', '')) as placa_limpa,
+           o.tenant_id,
+           COALESCE(o.mileage, 0) as mileage,
+           COALESCE(o.closed_at, o.created_at) as data_ref,
+           oi.description
+         FROM os_orders o
+         JOIN os_order_items oi ON oi.order_id = o.id
+         WHERE o.plate IS NOT NULL AND TRIM(o.plate) != ''${tenantCondition}
+           AND (
+             LOWER(oi.description) LIKE '%oleo%'
+             OR LOWER(oi.description) LIKE '%óleo%'
+             OR LOWER(oi.description) LIKE '%lubrific%'
+             OR LOWER(oi.description) LIKE '%atf%'
+           )
+         ORDER BY COALESCE(o.closed_at, o.created_at) DESC`,
+        tenantParams
+      );
+      for (const r of (oilRows || []) as any[]) {
+        const key = `${r.placa_limpa}_${r.tenant_id}`;
+        const tipo = classifyOilChangeItem(r.description);
+        if (tipo === 'motor' && !oilMotorMap.has(key)) {
+          oilMotorMap.set(key, {
+            km: Number(r.mileage || 0),
+            data: r.data_ref,
+            descricao: String(r.description || ''),
+          });
+        } else if (tipo === 'cambio' && !oilCambioMap.has(key)) {
+          oilCambioMap.set(key, {
+            km: Number(r.mileage || 0),
+            data: r.data_ref,
+            descricao: String(r.description || ''),
+          });
+        }
+      }
+    } catch (oilErr) {
+      console.warn('Aviso ao buscar histórico de troca de óleo no CRM:', oilErr);
+    }
+
     const now = Date.now();
 
     // Contadores para o resumo
@@ -5284,7 +5438,9 @@ router.get('/crm/manutencoes-preventivas', requireManagerUp, async (req, res) =>
       const diffMs = now - dataUltima.getTime();
       const diasSemVisita = Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
       const mesesSemVisita = Math.max(0, Number((diasSemVisita / 30.4).toFixed(1)));
-      const kmUltima = Number(r.km_ultima_os || 0);
+      const kmUltima = Number(r.km_ultima_os || 0) > 0
+        ? Number(r.km_ultima_os)
+        : Number(r.km_ultimo_valido || 0);
 
       // Estimativa de KM atual: ~1000 km por mês rodado
       const kmEstimado = kmUltima > 0
@@ -5369,6 +5525,8 @@ router.get('/crm/manutencoes-preventivas', requireManagerUp, async (req, res) =>
         meses_sem_visita: mesesSemVisita,
         km_ultima_visita: kmUltima,
         km_estimado_atual: kmEstimado,
+        ultima_troca_oleo_motor: oilMotorMap.get(`${r.placa_limpa}_${r.tenant_id}`) ?? null,
+        ultima_troca_oleo_cambio: oilCambioMap.get(`${r.placa_limpa}_${r.tenant_id}`) ?? null,
         status_manutencao: statusManutencao,
         servicos_recentes: servicosRaw.slice(0, 3),
         categoria_servico: categoriaServico,
