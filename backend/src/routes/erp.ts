@@ -2813,9 +2813,36 @@ router.delete('/contas-pagar/:id', requireManagerUp, async (req, res) => {
 // ── BUSCA RÁPIDA (PDV) ───────────────────────────────────────────────────────
 
 router.get('/busca/produtos', async (req, res) => {
-  const q = String(req.query.q ?? '');
+  const q = String(req.query.q ?? '').trim();
   if (q.length < 2) { res.json([]); return; }
   const tenantId = getErpWriteTenantId(req);
+
+  const terms = q.split(/\s+/).filter(Boolean);
+  const singleTerm = terms.length === 1 ? terms[0] : null;
+  const isNumeric = singleTerm !== null && /^\d+$/.test(singleTerm);
+  const numericId = isNumeric ? Number(singleTerm) : null;
+  const strippedZeros = isNumeric && Number(singleTerm) > 0 ? String(Number(singleTerm)) : null;
+
+  const whereSearch = numericId !== null
+    ? '(p.nome_produto LIKE ? OR p.cod_barra LIKE ? OR p.id = ?)'
+    : terms.map(() => '(p.nome_produto LIKE ? OR p.cod_barra LIKE ?)').join(' AND ');
+  const searchParams = numericId !== null
+    ? [`%${singleTerm}%`, `%${singleTerm}%`, numericId]
+    : terms.flatMap(t => [`%${t}%`, `%${t}%`]);
+
+  const orderParams: any[] = [q];
+  let strippedZeroCase = '';
+  if (strippedZeros !== null) {
+    strippedZeroCase = `WHEN TRIM(LEADING '0' FROM TRIM(p.cod_barra)) = ? THEN 0`;
+    orderParams.push(strippedZeros);
+  }
+  orderParams.push(`${q}%`);
+  let numericIdCase = '';
+  if (numericId !== null) {
+    numericIdCase = `WHEN p.id = ? THEN 2`;
+    orderParams.push(numericId);
+  }
+  orderParams.push(`%${q}%`);
 
   const [rows] = await pool.query<any>(
     `SELECT p.id, p.nome_produto, p.cod_barra, p.unidade, p.vr_venda,
@@ -2824,9 +2851,19 @@ router.get('/busca/produtos', async (req, res) => {
             CASE WHEN p.id_tipo IN (2, 9) THEN 1 ELSE 0 END AS is_service
      FROM cad_produtos p
      LEFT JOIN produto_saldo_tenant pst ON pst.produto_id = p.id AND pst.tenant_id = ?
-     WHERE COALESCE(pst.inativo, p.inativo) = 0 AND COALESCE(pst.excluido, 0) = 0 AND (p.nome_produto LIKE ? OR p.cod_barra LIKE ?)
-     ORDER BY p.nome_produto LIMIT 20`,
-    [tenantId, tenantId, `%${q}%`, `%${q}%`]
+     WHERE COALESCE(pst.inativo, p.inativo) = 0 AND COALESCE(pst.excluido, 0) = 0 AND (${whereSearch})
+     ORDER BY
+       CASE
+         WHEN LOWER(TRIM(p.cod_barra)) = LOWER(?) THEN 0
+         ${strippedZeroCase}
+         WHEN LOWER(TRIM(p.cod_barra)) LIKE LOWER(?) THEN 1
+         ${numericIdCase}
+         WHEN LOWER(TRIM(p.cod_barra)) LIKE LOWER(?) THEN 3
+         ELSE 4
+       END,
+       p.nome_produto
+     LIMIT 40`,
+    [tenantId, tenantId, ...searchParams, ...orderParams]
   );
   res.json(rows.map((r: any) => ({
     ...r,

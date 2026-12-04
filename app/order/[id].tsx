@@ -959,7 +959,7 @@ export default function OrderScreen() {
                     keyboardShouldPersistTaps="handled"
                     showsVerticalScrollIndicator={true}
                   >
-                    {(searchResults ?? []).slice(0, 15).map((item) => (
+                    {(searchResults ?? []).map((item) => (
                       <SearchResultItem
                         key={item.id}
                         item={item}

@@ -30,8 +30,39 @@ router.get('/', async (req: Request, res: Response) => {
 
   try {
     const terms = search.split(/\s+/).filter(Boolean);
-    const termClauses = terms.map(() => '(p.nome_produto LIKE ? OR p.cod_barra LIKE ?)').join(' AND ');
-    const termParams = terms.flatMap(t => [`%${t}%`, `%${t}%`]);
+    const singleTerm = terms.length === 1 ? terms[0] : null;
+    const isNumeric = singleTerm !== null && /^\d+$/.test(singleTerm);
+    const idPrefixMatch = singleTerm !== null ? /^ID0*(\d+)$/i.exec(singleTerm) : null;
+    const numericId = isNumeric
+      ? Number(singleTerm)
+      : (idPrefixMatch ? Number(idPrefixMatch[1]) : null);
+    const strippedZeros = isNumeric && Number(singleTerm) > 0 ? String(Number(singleTerm)) : null;
+
+    let whereSearch = '';
+    const searchParams: any[] = [];
+
+    if (singleTerm !== null && numericId !== null) {
+      whereSearch = '(p.nome_produto LIKE ? OR p.cod_barra LIKE ? OR p.id = ?)';
+      searchParams.push(`%${singleTerm}%`, `%${singleTerm}%`, numericId);
+    } else {
+      whereSearch = terms.map(() => '(p.nome_produto LIKE ? OR p.cod_barra LIKE ?)').join(' AND ');
+      searchParams.push(...terms.flatMap(t => [`%${t}%`, `%${t}%`]));
+    }
+
+    const exactCode = search.trim();
+    const orderParams: any[] = [exactCode];
+    let strippedZeroCase = '';
+    if (strippedZeros !== null) {
+      strippedZeroCase = `WHEN TRIM(LEADING '0' FROM TRIM(p.cod_barra)) = ? THEN 0`;
+      orderParams.push(strippedZeros);
+    }
+    orderParams.push(`${exactCode}%`);
+    let numericIdCase = '';
+    if (numericId !== null) {
+      numericIdCase = `WHEN p.id = ? THEN 2`;
+      orderParams.push(numericId);
+    }
+    orderParams.push(`%${exactCode}%`);
 
     const [rows] = await pool.query<any>(
       `SELECT
@@ -47,10 +78,19 @@ router.get('/', async (req: Request, res: Response) => {
        LEFT JOIN produto_saldo_tenant pst ON pst.produto_id = p.id AND pst.tenant_id = ?
        WHERE COALESCE(pst.inativo, p.inativo) = 0
          AND COALESCE(pst.excluido, 0) = 0
-         AND (${termClauses})
-       ORDER BY p.nome_produto
-       LIMIT 30`,
-      [tenantId, tenantId, ...termParams],
+         AND (${whereSearch})
+       ORDER BY
+         CASE
+           WHEN LOWER(TRIM(p.cod_barra)) = LOWER(?) THEN 0
+           ${strippedZeroCase}
+           WHEN LOWER(TRIM(p.cod_barra)) LIKE LOWER(?) THEN 1
+           ${numericIdCase}
+           WHEN LOWER(TRIM(p.cod_barra)) LIKE LOWER(?) THEN 3
+           ELSE 4
+         END,
+         p.nome_produto
+       LIMIT 50`,
+      [tenantId, tenantId, ...searchParams, ...orderParams],
     );
 
     const products = (rows as Record<string, unknown>[]).map(r => ({
