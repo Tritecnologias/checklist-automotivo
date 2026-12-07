@@ -8,6 +8,7 @@ import { pool } from '../db';
 import { JWT_SECRET, type JwtPayload } from '../middleware/auth';
 import { getUserPermissions, userHasPermission } from '../lib/permissions';
 import { ensureOperationalMecanicosSync } from '../lib/mecanicosSync';
+import { fixMojibake, fixMojibakeNullable } from '../lib/encoding';
 
 // ── Tenant helpers ────────────────────────────────────────────────────────────
 
@@ -3628,19 +3629,19 @@ router.get('/clientes', requireManagerUp, async (req, res) => {
 
       return {
         id: r.id,
-        nome: stripPlate(r.nome_cliente),
-        nome_original: r.nome_cliente,
+        nome: fixMojibake(stripPlate(r.nome_cliente)),
+        nome_original: fixMojibake(r.nome_cliente),
         placa: extractPlate(r.nome_cliente) || osUltimaPlaca || null,
-        modelo: r.inf_adicional || osUltimoModelo || null,
+        modelo: fixMojibakeNullable(r.inf_adicional) || fixMojibakeNullable(osUltimoModelo) || null,
         telefone: r.telefone || r.celular || null,
         celular: r.celular || null,
         cpf_cnpj: r.cpf_cnpj || null,
         email: r.email || null,
         cep: r.cep || null,
-        endereco: r.endereco || null,
-        bairro: r.bairro || null,
-        cidade: r.cidade || null,
-        uf: r.uf || null,
+        endereco: fixMojibakeNullable(r.endereco),
+        bairro: fixMojibakeNullable(r.bairro),
+        cidade: fixMojibakeNullable(r.cidade),
+        uf: fixMojibakeNullable(r.uf),
         inativo: Number(r.inativo || 0),
         ultima_compra: finalUltimaCompra && finalUltimaCompra !== '1970-01-01' ? finalUltimaCompra : null,
         total_gasto: Number((venda.total_gasto + osTotalGasto).toFixed(2)),
@@ -3712,19 +3713,19 @@ router.get('/clientes/:id', requireManagerUp, async (req, res) => {
     }
     res.json({
       id: cliente.id,
-      nome: stripPlate(cliente.nome_cliente),
-      nome_original: cliente.nome_cliente,
+      nome: fixMojibake(stripPlate(cliente.nome_cliente)),
+      nome_original: fixMojibake(cliente.nome_cliente),
       placa: placa || '',
-      modelo,
+      modelo: fixMojibake(modelo),
       telefone: cliente.telefone || '',
       celular: cliente.celular || '',
       cpf_cnpj: cliente.cpf_cnpj || '',
       email: cliente.email || '',
       cep: cliente.cep || '',
-      endereco: cliente.endereco || '',
-      bairro: cliente.bairro || '',
-      cidade: cliente.cidade || '',
-      uf: cliente.uf || '',
+      endereco: fixMojibake(cliente.endereco || ''),
+      bairro: fixMojibake(cliente.bairro || ''),
+      cidade: fixMojibake(cliente.cidade || ''),
+      uf: fixMojibake(cliente.uf || ''),
       inativo: Number(cliente.inativo || 0),
       data_cadastro: cliente.data_cadastro,
       data_ultima_alteracao: cliente.data_ultima_alteracao,
@@ -4353,19 +4354,19 @@ router.get('/clientes/:id/historico', requireManagerUp, async (req, res) => {
     res.json({
       cliente: {
         id: cliente.id,
-        nome: stripPlate(cliente.nome_cliente),
-        nome_original: cliente.nome_cliente,
+        nome: fixMojibake(stripPlate(cliente.nome_cliente)),
+        nome_original: fixMojibake(cliente.nome_cliente),
         placa: finalPlaca || null,
-        modelo: cliente.inf_adicional || lastOs?.model || null,
+        modelo: fixMojibakeNullable(cliente.inf_adicional || lastOs?.model),
         telefone: cliente.telefone || cliente.celular || lastOs?.clientPhone || null,
         celular: cliente.celular || null,
         cpf_cnpj: cliente.cpf_cnpj || lastOs?.clientDocument || null,
         email: cliente.email || null,
         cep: cliente.cep || null,
-        endereco: cliente.endereco || lastOs?.clientAddress || null,
-        bairro: cliente.bairro || null,
-        cidade: cliente.cidade || null,
-        uf: cliente.uf || null,
+        endereco: fixMojibakeNullable(cliente.endereco || lastOs?.clientAddress),
+        bairro: fixMojibakeNullable(cliente.bairro),
+        cidade: fixMojibakeNullable(cliente.cidade),
+        uf: fixMojibakeNullable(cliente.uf),
         inativo: Number(cliente.inativo || 0),
       },
       resumo_veiculo: {

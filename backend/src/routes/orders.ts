@@ -4,6 +4,7 @@ import bcrypt from 'bcryptjs';
 import { pool } from '../db';
 import { requireAuth, allowedTenants, type JwtPayload } from '../middleware/auth';
 import { ensureOperationalMecanicosSync } from '../lib/mecanicosSync';
+import { fixMojibake, fixMojibakeNullable } from '../lib/encoding';
 
 const router = Router();
 
@@ -311,10 +312,10 @@ function parseFormattedAddress(
   rawAddress?: string | null,
   explicit?: { bairro?: string | null; cidade?: string | null; uf?: string | null },
 ): { endereco: string | null; bairro: string | null; cidade: string | null; uf: string | null } {
-  const raw = String(rawAddress ?? '').replace(/\s+/g, ' ').trim();
-  const expBairro = explicit?.bairro ? String(explicit.bairro).trim() : null;
-  const expCidade = explicit?.cidade ? String(explicit.cidade).trim() : null;
-  const expUf = explicit?.uf ? String(explicit.uf).trim().toUpperCase().slice(0, 2) : null;
+  const raw = fixMojibake(rawAddress ?? '').replace(/\s+/g, ' ').trim();
+  const expBairro = fixMojibakeNullable(explicit?.bairro);
+  const expCidade = fixMojibakeNullable(explicit?.cidade);
+  const expUf = explicit?.uf ? fixMojibake(explicit.uf).trim().toUpperCase().slice(0, 2) : null;
 
   if (expBairro || expCidade || expUf) {
     return {
@@ -363,7 +364,7 @@ function parseFormattedAddress(
 }
 
 function buildNomeClienteComPlaca(name?: string | null, plate?: string | null): string | null {
-  const cleanName = stripPlate(String(name ?? '')).trim();
+  const cleanName = stripPlate(fixMojibake(name ?? '')).trim();
   if (!cleanName) return null;
   const cleanPlate = String(plate ?? '').replace(/[-\s]/g, '').toUpperCase();
   if (cleanPlate.length >= 7) {
@@ -389,7 +390,7 @@ async function syncCadCliente(params: {
   const phone = params.phone ? String(params.phone).trim() : null;
   const doc = params.document ? String(params.document).trim() : null;
   const cep = params.cep ? String(params.cep).trim() : null;
-  const model = params.model ? String(params.model).trim().slice(0, 255) : null;
+  const model = params.model ? fixMojibake(params.model).trim().slice(0, 255) : null;
   const parsed = parseFormattedAddress(params.address, {
     bairro: params.bairro,
     cidade: params.cidade,
@@ -428,15 +429,20 @@ async function syncCadCliente(params: {
 
 function formatOrder(order: Record<string, unknown>, items: Record<string, unknown>[]) {
   const clientCep = (order.client_cep as string) || (order.cep as string) || null;
-  const clientAddress = (order.client_address as string) || (order.endereco as string) || null;
+  const rawAddress = (order.client_address as string) || (order.endereco as string) || null;
+  const clientAddress = fixMojibakeNullable(rawAddress);
 
   return {
     id: order.id,
     tenantId: Number(order.tenant_id),
-    vehicle: { plate: order.plate, model: order.model, mileage: order.mileage },
+    vehicle: {
+      plate: order.plate,
+      model: fixMojibake(order.model),
+      mileage: order.mileage,
+    },
     client: {
       id: order.client_id ? Number(order.client_id) : null,
-      name: (order.client_name as string) || '',
+      name: fixMojibake(order.client_name),
       phone: (order.client_phone as string) || '',
       document: (order.client_document as string) || null,
       cep: clientCep,
@@ -620,7 +626,7 @@ router.get('/lookup-plate/:plate', async (req: Request, res: Response) => {
     }
 
     const cleanClientName = clientRow
-      ? stripPlate(clientRow.nome_cliente) || clientRow.nome_cliente
+      ? fixMojibake(stripPlate(clientRow.nome_cliente) || clientRow.nome_cliente)
       : '';
     const cleanClientPhone = clientRow
       ? clientRow.celular || clientRow.telefone || ''
@@ -633,21 +639,21 @@ router.get('/lookup-plate/:plate', async (req: Request, res: Response) => {
       : '';
     const cleanClientAddress = clientRow
       ? [
-          clientRow.endereco,
-          clientRow.bairro,
+          fixMojibakeNullable(clientRow.endereco),
+          fixMojibakeNullable(clientRow.bairro),
           clientRow.cidade && clientRow.uf
-            ? `${clientRow.cidade} - ${clientRow.uf}`
-            : (clientRow.cidade || clientRow.uf),
+            ? `${fixMojibake(clientRow.cidade)} - ${fixMojibake(clientRow.uf)}`
+            : (fixMojibakeNullable(clientRow.cidade) || fixMojibakeNullable(clientRow.uf)),
         ].filter(Boolean).join(', ')
       : '';
 
     const resolvedClient = {
       id: lastOrder?.client_id ?? clientRow?.id ?? null,
-      name: lastOrder?.client_name || cleanClientName || '',
+      name: fixMojibake(lastOrder?.client_name || cleanClientName || ''),
       phone: lastOrder?.client_phone || cleanClientPhone || '',
       document: lastOrder?.client_document || cleanClientDoc || '',
       cep: lastOrder?.client_cep || cleanClientCep || '',
-      address: lastOrder?.client_address || cleanClientAddress || '',
+      address: fixMojibake(lastOrder?.client_address || cleanClientAddress || ''),
     };
 
     const resolvedVehicle = {
