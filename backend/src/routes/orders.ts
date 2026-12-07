@@ -307,6 +307,125 @@ function stripPlate(nome: string): string {
   return String(nome || '').replace(PLATE_RE, '').replace(/\s+/g, ' ').trim();
 }
 
+function parseFormattedAddress(
+  rawAddress?: string | null,
+  explicit?: { bairro?: string | null; cidade?: string | null; uf?: string | null },
+): { endereco: string | null; bairro: string | null; cidade: string | null; uf: string | null } {
+  const raw = String(rawAddress ?? '').replace(/\s+/g, ' ').trim();
+  const expBairro = explicit?.bairro ? String(explicit.bairro).trim() : null;
+  const expCidade = explicit?.cidade ? String(explicit.cidade).trim() : null;
+  const expUf = explicit?.uf ? String(explicit.uf).trim().toUpperCase().slice(0, 2) : null;
+
+  if (expBairro || expCidade || expUf) {
+    return {
+      endereco: raw || null,
+      bairro: expBairro || null,
+      cidade: expCidade || null,
+      uf: expUf || null,
+    };
+  }
+
+  if (!raw) {
+    return { endereco: null, bairro: null, cidade: null, uf: null };
+  }
+
+  const parts = raw.split(',').map(s => s.trim()).filter(Boolean);
+  if (parts.length >= 2) {
+    const last = parts[parts.length - 1];
+    // Padrão: "Belo Horizonte - MG" ou "Belo Horizonte / MG"
+    const cityUfMatch = /^(.+?)\s*[-/]\s*([A-Za-z]{2})$/.exec(last);
+    if (cityUfMatch) {
+      const cidade = cityUfMatch[1].trim();
+      const uf = cityUfMatch[2].toUpperCase();
+      parts.pop();
+
+      let bairro: string | null = null;
+      if (parts.length >= 2) {
+        const candidateBairro = parts[parts.length - 1];
+        // Evita confundir número do imóvel (ex: "123", "S/N", "KM 5") com bairro
+        if (!/^(s\/?n|km\s*\d+|\d+[a-z]?)$/i.test(candidateBairro)) {
+          bairro = candidateBairro;
+          parts.pop();
+        }
+      }
+
+      const endereco = parts.join(', ').trim() || null;
+      return {
+        endereco,
+        bairro,
+        cidade: cidade || null,
+        uf: uf || null,
+      };
+    }
+  }
+
+  return { endereco: raw, bairro: null, cidade: null, uf: null };
+}
+
+function buildNomeClienteComPlaca(name?: string | null, plate?: string | null): string | null {
+  const cleanName = stripPlate(String(name ?? '')).trim();
+  if (!cleanName) return null;
+  const cleanPlate = String(plate ?? '').replace(/[-\s]/g, '').toUpperCase();
+  if (cleanPlate.length >= 7) {
+    return `${cleanName} ${cleanPlate}`.slice(0, 60);
+  }
+  return cleanName.slice(0, 60);
+}
+
+async function syncCadCliente(params: {
+  clientId: number;
+  name?: string | null;
+  phone?: string | null;
+  document?: string | null;
+  cep?: string | null;
+  address?: string | null;
+  bairro?: string | null;
+  cidade?: string | null;
+  uf?: string | null;
+  plate?: string | null;
+  model?: string | null;
+}) {
+  const nomeComPlaca = buildNomeClienteComPlaca(params.name, params.plate);
+  const phone = params.phone ? String(params.phone).trim() : null;
+  const doc = params.document ? String(params.document).trim() : null;
+  const cep = params.cep ? String(params.cep).trim() : null;
+  const model = params.model ? String(params.model).trim().slice(0, 255) : null;
+  const parsed = parseFormattedAddress(params.address, {
+    bairro: params.bairro,
+    cidade: params.cidade,
+    uf: params.uf,
+  });
+
+  await pool.execute(
+    `UPDATE cad_clientes
+     SET nome_cliente          = COALESCE(NULLIF(?, ''), nome_cliente),
+         telefone              = COALESCE(NULLIF(?, ''), telefone),
+         celular               = COALESCE(NULLIF(?, ''), celular),
+         cpf_cnpj              = COALESCE(NULLIF(?, ''), cpf_cnpj),
+         cep                   = COALESCE(NULLIF(?, ''), cep),
+         endereco              = COALESCE(NULLIF(?, ''), endereco),
+         bairro                = COALESCE(NULLIF(?, ''), bairro),
+         cidade                = COALESCE(NULLIF(?, ''), cidade),
+         uf                    = COALESCE(NULLIF(?, ''), uf),
+         inf_adicional         = COALESCE(NULLIF(?, ''), inf_adicional),
+         data_ultima_alteracao = CURDATE()
+     WHERE id = ?`,
+    [
+      nomeComPlaca,
+      phone,
+      phone,
+      doc,
+      cep,
+      parsed.endereco,
+      parsed.bairro,
+      parsed.cidade,
+      parsed.uf,
+      model,
+      params.clientId,
+    ]
+  );
+}
+
 function formatOrder(order: Record<string, unknown>, items: Record<string, unknown>[]) {
   const clientCep = (order.client_cep as string) || (order.cep as string) || null;
   const clientAddress = (order.client_address as string) || (order.endereco as string) || null;
@@ -484,7 +603,7 @@ router.get('/lookup-plate/:plate', async (req: Request, res: Response) => {
     // Busca exclusivamente pela placa completa de 7 caracteres no nome do cliente (onde a placa fica armazenada no formato legado).
     // NÃO busca em inf_adicional para evitar falsos positivos com modelos de veículos.
     const [clients] = await pool.execute<any[]>(
-      `SELECT id, nome_cliente, telefone, celular, cpf_cnpj, inf_adicional, cep, endereco
+      `SELECT id, nome_cliente, telefone, celular, cpf_cnpj, inf_adicional, cep, endereco, bairro, cidade, uf
        FROM cad_clientes
        WHERE inativo = 0 AND (
          REPLACE(REPLACE(UPPER(nome_cliente), '-', ''), ' ', '') LIKE ?
@@ -513,7 +632,13 @@ router.get('/lookup-plate/:plate', async (req: Request, res: Response) => {
       ? clientRow.cep || ''
       : '';
     const cleanClientAddress = clientRow
-      ? clientRow.endereco || ''
+      ? [
+          clientRow.endereco,
+          clientRow.bairro,
+          clientRow.cidade && clientRow.uf
+            ? `${clientRow.cidade} - ${clientRow.uf}`
+            : (clientRow.cidade || clientRow.uf),
+        ].filter(Boolean).join(', ')
       : '';
 
     const resolvedClient = {
@@ -668,17 +793,16 @@ router.post('/', async (req: Request, res: Response) => {
     try {
       if (finalClientId && finalClientId > 0) {
         // Atualiza cliente existente com os dados validados
-        await pool.execute(
-          `UPDATE cad_clientes
-           SET telefone = COALESCE(NULLIF(?, ''), telefone),
-               celular  = COALESCE(NULLIF(?, ''), celular),
-               cpf_cnpj = COALESCE(NULLIF(?, ''), cpf_cnpj),
-               cep      = COALESCE(NULLIF(?, ''), cep),
-               endereco = COALESCE(NULLIF(?, ''), endereco),
-               data_ultima_alteracao = CURDATE()
-           WHERE id = ?`,
-          [clientPhone, clientPhone, clientDoc, clientCep, clientAddress, finalClientId]
-        );
+        await syncCadCliente({
+          clientId: finalClientId,
+          name: clientName,
+          phone: clientPhone,
+          document: clientDoc,
+          cep: clientCep,
+          address: clientAddress,
+          plate: vehicle.plate,
+          model: vehicle.model,
+        });
         await pool.query(
           'INSERT IGNORE INTO cliente_tenant (cliente_id, tenant_id) VALUES (?, ?)',
           [finalClientId, tenantId]
@@ -737,28 +861,39 @@ router.post('/', async (req: Request, res: Response) => {
 
         if (existingClient) {
           finalClientId = Number(existingClient.id);
-          await pool.execute(
-            `UPDATE cad_clientes
-             SET telefone = COALESCE(NULLIF(?, ''), telefone),
-                 celular  = COALESCE(NULLIF(?, ''), celular),
-                 cpf_cnpj = COALESCE(NULLIF(?, ''), cpf_cnpj),
-                 cep      = COALESCE(NULLIF(?, ''), cep),
-                 endereco = COALESCE(NULLIF(?, ''), endereco),
-                 data_ultima_alteracao = CURDATE()
-             WHERE id = ?`,
-            [clientPhone, clientPhone, clientDoc, clientCep, clientAddress, finalClientId]
-          );
+          await syncCadCliente({
+            clientId: finalClientId,
+            name: clientName,
+            phone: clientPhone,
+            document: clientDoc,
+            cep: clientCep,
+            address: clientAddress,
+            plate: vehicle.plate,
+            model: vehicle.model,
+          });
           await pool.query(
             'INSERT IGNORE INTO cliente_tenant (cliente_id, tenant_id) VALUES (?, ?)',
             [finalClientId, tenantId]
           ).catch(() => {});
         } else {
           // Cria novo cliente no cad_clientes
-          const rawNome = `${clientName} ${vehicle.plate.toUpperCase()}`.slice(0, 60);
+          const rawNome = buildNomeClienteComPlaca(clientName, vehicle.plate) || `${clientName} ${vehicle.plate.toUpperCase()}`.slice(0, 60);
+          const parsedAddr = parseFormattedAddress(clientAddress);
           const [insResult] = await pool.query<any>(
-            `INSERT INTO cad_clientes (nome_cliente, telefone, celular, cpf_cnpj, cep, endereco, inf_adicional, inativo, data_cadastro)
-             VALUES (?, ?, ?, ?, ?, ?, ?, 0, CURDATE())`,
-            [rawNome, clientPhone, clientPhone, clientDoc, clientCep || null, clientAddress || null, vehicle.model.slice(0, 255)]
+            `INSERT INTO cad_clientes (nome_cliente, telefone, celular, cpf_cnpj, cep, endereco, bairro, cidade, uf, inf_adicional, inativo, data_cadastro)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, CURDATE())`,
+            [
+              rawNome,
+              clientPhone,
+              clientPhone,
+              clientDoc,
+              clientCep || null,
+              parsedAddr.endereco || null,
+              parsedAddr.bairro || null,
+              parsedAddr.cidade || null,
+              parsedAddr.uf || null,
+              vehicle.model.slice(0, 255),
+            ]
           );
           finalClientId = insResult.insertId;
           await pool.query(
@@ -1738,17 +1873,16 @@ router.patch('/:id/status', async (req: Request, res: Response) => {
       // Sincroniza dados confirmados em cad_clientes
       const clientId = order.client_id ? Number(order.client_id) : null;
       if (clientId) {
-        await pool.execute(
-          `UPDATE cad_clientes
-           SET telefone = COALESCE(NULLIF(?, ''), telefone),
-               celular  = COALESCE(NULLIF(?, ''), celular),
-               cpf_cnpj = COALESCE(NULLIF(?, ''), cpf_cnpj),
-               cep      = COALESCE(NULLIF(?, ''), cep),
-               endereco = COALESCE(NULLIF(?, ''), endereco),
-               data_ultima_alteracao = CURDATE()
-           WHERE id = ?`,
-          [finalClientPhone, finalClientPhone, finalClientDoc, finalClientCep, finalClientAddress, clientId]
-        ).catch((e) => console.error('Erro ao atualizar cad_clientes no finalizar status:', e));
+        await syncCadCliente({
+          clientId,
+          name: finalClientName,
+          phone: finalClientPhone,
+          document: finalClientDoc,
+          cep: finalClientCep,
+          address: finalClientAddress,
+          plate: String(order.plate || ''),
+          model: String(order.model || ''),
+        }).catch((e) => console.error('Erro ao atualizar cad_clientes no finalizar status:', e));
       }
     } else {
       await pool.execute(
@@ -1960,17 +2094,16 @@ router.post('/:id/finalizar', async (req: Request, res: Response) => {
     // Sincroniza dados confirmados em cad_clientes
     const clientId = order.client_id ? Number(order.client_id) : null;
     if (clientId) {
-      await pool.execute(
-        `UPDATE cad_clientes
-         SET telefone = COALESCE(NULLIF(?, ''), telefone),
-             celular  = COALESCE(NULLIF(?, ''), celular),
-             cpf_cnpj = COALESCE(NULLIF(?, ''), cpf_cnpj),
-             cep      = COALESCE(NULLIF(?, ''), cep),
-             endereco = COALESCE(NULLIF(?, ''), endereco),
-             data_ultima_alteracao = CURDATE()
-         WHERE id = ?`,
-        [finalClientPhone, finalClientPhone, finalClientDoc, finalClientCep, finalClientAddress, clientId]
-      ).catch((e) => console.error('Erro ao atualizar cad_clientes no finalizar:', e));
+      await syncCadCliente({
+        clientId,
+        name: finalClientName,
+        phone: finalClientPhone,
+        document: finalClientDoc,
+        cep: finalClientCep,
+        address: finalClientAddress,
+        plate: String(order.plate || ''),
+        model: String(order.model || ''),
+      }).catch((e) => console.error('Erro ao atualizar cad_clientes no finalizar:', e));
     }
 
     const [updRows] = await pool.execute('SELECT * FROM os_orders WHERE id = ?', [req.params.id]);
@@ -2178,17 +2311,16 @@ router.patch('/:id/client', async (req: Request, res: Response) => {
 
     const clientId = order.client_id ? Number(order.client_id) : null;
     if (clientId) {
-      await pool.execute(
-        `UPDATE cad_clientes
-         SET telefone = ?,
-             celular  = ?,
-             cpf_cnpj = COALESCE(NULLIF(?, ''), cpf_cnpj),
-             cep      = COALESCE(NULLIF(?, ''), cep),
-             endereco = COALESCE(NULLIF(?, ''), endereco),
-             data_ultima_alteracao = CURDATE()
-         WHERE id = ?`,
-        [clientPhone, clientPhone, clientDoc, clientCep, clientAddress, clientId]
-      ).catch((e) => console.error('Erro ao atualizar cad_clientes:', e));
+      await syncCadCliente({
+        clientId,
+        name: clientName,
+        phone: clientPhone,
+        document: clientDoc,
+        cep: clientCep,
+        address: clientAddress,
+        plate: String(order.plate || ''),
+        model: String(order.model || ''),
+      }).catch((e) => console.error('Erro ao atualizar cad_clientes:', e));
     }
 
     await pool.execute(
