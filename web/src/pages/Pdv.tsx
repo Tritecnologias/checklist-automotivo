@@ -112,6 +112,7 @@ export default function Pdv() {
   const [showAdminPassword, setShowAdminPassword] = useState(false)
   const [pinError, setPinError] = useState('')
   const [verificandoPin, setVerificandoPin] = useState(false)
+  const [showTrocoConfirmModal, setShowTrocoConfirmModal] = useState(false)
 
   // Lista de Administradores e Gerentes para autorização de desconto
   const { data: administradores = [], isLoading: carregandoAdmins } = useQuery<OrderAdminUser[]>({
@@ -435,6 +436,14 @@ export default function Pdv() {
   const total = Math.max(0, subtotal - descontoVal)
   const totalPagto = Object.values(pagamento).reduce((s, v) => s + parseNum(v), 0)
   const troco = Math.max(0, totalPagto - total)
+  const pagtoNaoDinheiro =
+    parseNum(pagamento.cartao) +
+    parseNum(pagamento.pix) +
+    parseNum(pagamento.nota) +
+    parseNum(pagamento.outros)
+  const excedeSemDinheiro = total > 0 && pagtoNaoDinheiro > total + 0.01
+  const trocoMuitoAlto = total > 0 && troco > 0 && (troco >= 200 || troco >= total)
+  const precisaConfirmarPagamento = excedeSemDinheiro || trocoMuitoAlto
   const pagtoCobreTotal = (cart.length > 0 && totalPagto >= total) || (isVendaAvulsa && totalPagto >= total)
   const podeFinalizar = pagtoCobreTotal && isDescontoAutorizado && total > 0 && isCaixaAberto
   const itensComAlertaEstoque = cart.filter(
@@ -1006,12 +1015,33 @@ export default function Pdv() {
               <div key={key} className="space-y-1">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs text-slate-400 w-32 shrink-0">{labels[key]}</span>
-                  <input
-                    value={pagamento[key]}
-                    onChange={e => setPagamento(p => ({ ...p, [key]: e.target.value }))}
-                    placeholder="0,00"
-                    className="flex-1 text-right bg-slate-800 border border-slate-700 rounded px-2 py-1 text-white text-sm focus:outline-none focus:border-blue-500"
-                  />
+                  <div className="flex-1 flex items-center gap-1.5">
+                    <input
+                      value={pagamento[key]}
+                      onChange={e => setPagamento(p => ({ ...p, [key]: e.target.value }))}
+                      placeholder="0,00"
+                      className="w-full text-right bg-slate-800 border border-slate-700 rounded px-2 py-1 text-white text-sm focus:outline-none focus:border-blue-500 font-mono"
+                    />
+                    {total > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const outrosCampos = (Object.keys(pagamento) as (keyof Pagamento)[])
+                            .filter(k => k !== key)
+                            .reduce((s, k) => s + parseNum(pagamento[k]), 0)
+                          const restante = Math.max(0, total - outrosCampos)
+                          setPagamento(p => ({
+                            ...p,
+                            [key]: restante > 0 ? restante.toFixed(2).replace('.', ',') : '',
+                          }))
+                        }}
+                        title="Preencher com o valor exato restante"
+                        className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] font-semibold text-blue-400 hover:text-blue-300 transition-colors shrink-0"
+                      >
+                        Exato
+                      </button>
+                    )}
+                  </div>
                 </div>
                 {key === 'nota' && parseNum(pagamento.nota) > 0 && (
                   <p className="text-[10px] text-amber-400 pl-1">
@@ -1032,8 +1062,18 @@ export default function Pdv() {
               </div>
               {troco > 0 && (
                 <div className="flex justify-between text-sm font-bold">
-                  <span className="text-amber-400">Troco</span>
-                  <span className="text-amber-400">{R(troco)}</span>
+                  <span className={precisaConfirmarPagamento ? 'text-rose-400' : 'text-amber-400'}>Troco</span>
+                  <span className={precisaConfirmarPagamento ? 'text-rose-400' : 'text-amber-400'}>{R(troco)}</span>
+                </div>
+              )}
+              {precisaConfirmarPagamento && (
+                <div className="mt-2 bg-rose-950/60 border border-rose-500/70 rounded-xl p-2.5 text-[11px] text-rose-200 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                  <span>
+                    {excedeSemDinheiro
+                      ? 'Valor em Cartão/PIX/Outros está maior que o total da venda. Confira antes de finalizar.'
+                      : `Troco muito alto (${R(troco)}) para uma venda de ${R(total)}. Confira se não houve erro de digitação.`}
+                  </span>
                 </div>
               )}
             </div>
@@ -1063,6 +1103,10 @@ export default function Pdv() {
               setAdminPassword('')
               setPinError('')
               setShowPinModal(true)
+              return
+            }
+            if (precisaConfirmarPagamento) {
+              setShowTrocoConfirmModal(true)
               return
             }
             finalizar()
@@ -1525,6 +1569,66 @@ export default function Pdv() {
                 ) : (
                   <span>Autorizar Desconto</span>
                 )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── MODAL: CONFIRMAÇÃO DE VALOR RECEBIDO / TROCO DISCREPANTE ── */}
+      {showTrocoConfirmModal && (
+        <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 px-4">
+          <div className="bg-slate-900 border-2 border-rose-500/80 rounded-2xl p-6 max-w-md w-full shadow-2xl space-y-4">
+            <div className="flex items-center gap-3 text-rose-400">
+              <div className="p-2.5 bg-rose-500/20 rounded-xl border border-rose-500/30 shrink-0">
+                <AlertTriangle className="w-6 h-6 text-rose-400" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-white">Conferir Valor Recebido</h3>
+                <p className="text-xs text-rose-300/90">
+                  {excedeSemDinheiro
+                    ? 'O pagamento em Cartão/PIX/Nota excede o total da venda'
+                    : 'O troco calculado está muito acima do valor da venda'}
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-4 space-y-2 text-sm">
+              <div className="flex justify-between text-slate-400">
+                <span>Total da Venda:</span>
+                <span className="font-mono font-bold text-white">{R(total)}</span>
+              </div>
+              <div className="flex justify-between text-slate-400">
+                <span>Valor Informado (Recebido):</span>
+                <span className="font-mono font-bold text-emerald-400">{R(totalPagto)}</span>
+              </div>
+              <div className="flex justify-between border-t border-slate-800 pt-2 text-base font-bold">
+                <span className="text-rose-400">Troco a Imprimir no Cupom:</span>
+                <span className="font-mono text-rose-400">{R(troco)}</span>
+              </div>
+            </div>
+
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Verifique se não houve erro de digitação (ex.: dígito extra) antes de emitir o comprovante. Após confirmar, esses valores ficarão registrados na 1ª e 2ª via do cupom.
+            </p>
+
+            <div className="flex gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowTrocoConfirmModal(false)}
+                className="flex-1 py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition-colors shadow-lg shadow-blue-950/40"
+              >
+                Corrigir Valor
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowTrocoConfirmModal(false)
+                  finalizar()
+                }}
+                className="py-2.5 px-4 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition-colors"
+              >
+                Confirmar mesmo assim
               </button>
             </div>
           </div>
