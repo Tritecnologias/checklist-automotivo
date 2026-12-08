@@ -926,12 +926,14 @@ export const oficinaApi = {
     data_fim?: string
     mecanico_id?: number | string
     status?: string
+    incluir_balcao?: boolean
   }) => {
     const sp = new URLSearchParams()
     if (params?.data_inicio) sp.append('data_inicio', params.data_inicio)
     if (params?.data_fim) sp.append('data_fim', params.data_fim)
     if (params?.mecanico_id) sp.append('mecanico_id', String(params.mecanico_id))
     if (params?.status) sp.append('status', params.status)
+    if (params?.incluir_balcao !== undefined) sp.append('incluir_balcao', String(params.incluir_balcao))
     const qs = sp.toString() ? `?${sp.toString()}` : ''
     return request<ProdutividadeOficinaResponse>(`/erp/oficina/produtividade${qs}`)
   },

@@ -107,6 +107,7 @@ export default function OficinaProdutividade() {
   const [dataFim, setDataFim] = useState<string>(defaultDates.fim)
   const [statusFiltro, setStatusFiltro] = useState<string>('todas')
   const [mecanicoFiltro, setMecanicoFiltro] = useState<string>('todos')
+  const [incluirBalcao, setIncluirBalcao] = useState<boolean>(true)
   const [buscaExtrato, setBuscaExtrato] = useState<string>('')
 
   // Modais
@@ -194,6 +195,7 @@ export default function OficinaProdutividade() {
       dataFim,
       statusFiltro,
       mecanicoFiltro,
+      incluirBalcao,
     ],
     queryFn: () =>
       oficinaApi.getProdutividade({
@@ -201,6 +203,7 @@ export default function OficinaProdutividade() {
         data_fim: dataFim || undefined,
         status: statusFiltro,
         mecanico_id: mecanicoFiltro !== 'todos' ? Number(mecanicoFiltro) : undefined,
+        incluir_balcao: incluirBalcao,
       }),
     refetchInterval: 20_000,
   })
@@ -579,7 +582,20 @@ export default function OficinaProdutividade() {
             ))}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setIncluirBalcao(v => !v)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all flex items-center gap-1.5 ${
+                incluirBalcao
+                  ? 'bg-emerald-600/20 text-emerald-300 border-emerald-500/50 shadow-sm'
+                  : 'bg-slate-800 text-slate-400 border-slate-700 hover:text-slate-200'
+              }`}
+              title="Incluir ou ocultar vendas diretas do PDV sem OS prévia (Consumidor Final / Balcão)"
+            >
+              <span>🛒</span>
+              <span>Vendas de Balcão (PDV): {incluirBalcao ? 'Incluídas' : 'Ocultas'}</span>
+            </button>
             <button
               onClick={() => refetchProdutividade()}
               disabled={fetchingProdutividade}
@@ -631,12 +647,19 @@ export default function OficinaProdutividade() {
               onChange={(e) => setMecanicoFiltro(e.target.value)}
               className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
-              <option value="todos">Todos os Mecânicos (Visão Geral)</option>
+              <option value="todos">Todos os Mecânicos / Balcão (Visão Geral)</option>
               {listaMecanicos.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.nome} {m.apelido ? `(${m.apelido})` : ''} {!m.ativo ? '— Inativo' : ''}
                 </option>
               ))}
+              {(dadosProdutividade?.mecanicos || [])
+                .filter((m) => m.id < 0 && !listaMecanicos.some((lm) => lm.id === m.id))
+                .map((m) => (
+                  <option key={m.id} value={m.id}>
+                    🛒 {m.nome} (Balcão)
+                  </option>
+                ))}
             </select>
           </div>
 

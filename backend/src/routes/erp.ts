@@ -7141,12 +7141,14 @@ router.delete('/mecanicos/:id', requireManagerUp, async (req: Request, res: Resp
 // Relatório completo de produtividade e comissões por mecânico / técnico
 router.get('/oficina/produtividade', async (req: Request, res: Response) => {
   try {
-    const { data_inicio, data_fim, mecanico_id, status } = req.query as {
+    const { data_inicio, data_fim, mecanico_id, status, incluir_balcao } = req.query as {
       data_inicio?: string;
       data_fim?: string;
       mecanico_id?: string;
       status?: string;
+      incluir_balcao?: string;
     };
+    const incluirBalcao = incluir_balcao !== 'false' && incluir_balcao !== '0';
 
     // Datas padrão: mês atual
     const now = new Date();
@@ -7168,7 +7170,9 @@ router.get('/oficina/produtividade', async (req: Request, res: Response) => {
     }
 
     // Filtro de mecânico se especificado (inclui titular do item, da OS caso sem item, auxiliar ou executante com rateio)
-    const filtroMecId = mecanico_id && Number(mecanico_id) > 0 ? Number(mecanico_id) : null;
+    const filtroMecId = mecanico_id && mecanico_id !== 'todos' && !isNaN(Number(mecanico_id)) && Number(mecanico_id) !== 0
+      ? Number(mecanico_id)
+      : null;
     let mecItemFilter = '';
     const mecParams: any[] = [];
     if (filtroMecId) {
@@ -7666,6 +7670,170 @@ router.get('/oficina/produtividade', async (req: Request, res: Response) => {
       }
     }
 
+    // 4b. Vendas diretas de balcão (PDV sem OS vinculada, inclusive Consumidor Final)
+    if (incluirBalcao && status !== 'open' && status !== 'abertas') {
+      const { clause: vendaTenantClause, params: vendaTenantParams } = getErpTenantFilter(req, true, 'v.tenant_id');
+      const [balcaoRows] = await pool.query<any>(
+        `SELECT
+           m.id AS mov_id,
+           v.controle,
+           v.data_venda,
+           v.tenant_id,
+           v.id_login,
+           COALESCE(tn.nome, CONCAT('Loja #', v.tenant_id)) AS loja_nome,
+           COALESCE(u.nome, '') AS operador_nome,
+           COALESCE(NULLIF(TRIM(c.nome_cliente), ''), 'Consumidor Final') AS client_name,
+           COALESCE(c.celular, c.telefone, '') AS client_phone,
+           m.id_produto,
+           COALESCE(p.nome_produto, CONCAT('Item #', m.id_produto)) AS description,
+           COALESCE(NULLIF(TRIM(p.cod_barra), ''), CONCAT('ID', LPAD(m.id_produto, 6, '0'))) AS code,
+           CASE WHEN COALESCE(t.is_service, 0) = 1 OR p.id_tipo IN (2, 9) THEN 'service' ELSE 'part' END AS tipo,
+           m.quant,
+           m.valor AS unit_price,
+           m.vr_total AS total_item
+         FROM mv_vendas_movimento m
+         JOIN mv_vendas v ON v.controle = m.controle
+         LEFT JOIN cad_produtos p ON p.id = m.id_produto
+         LEFT JOIN cad_produtos_tipo t ON t.id = p.id_tipo
+         LEFT JOIN cad_clientes c ON c.id = v.id_cliente
+         LEFT JOIN tenants tn ON tn.id = v.tenant_id
+         LEFT JOIN users u ON u.id = v.id_login
+         WHERE v.data_venda BETWEEN ? AND ?
+           ${vendaTenantClause}
+           AND NOT EXISTS (
+             SELECT 1 FROM os_orders o
+             WHERE o.venda_controle IS NOT NULL
+               AND CONVERT(o.venda_controle USING utf8mb4) COLLATE utf8mb4_unicode_ci = CONVERT(v.controle USING utf8mb4) COLLATE utf8mb4_unicode_ci
+           )
+         ORDER BY v.data_venda DESC, v.controle DESC, m.id ASC`,
+        [dtInicio, dtFim, ...vendaTenantParams]
+      );
+
+      // Mapeia cada loja/usuário para um perfil de vendas em cad_mecanicos (ou slot virtual da loja)
+      const mecListArr = allMecanicos as any[];
+      const findBalcaoTarget = (tenantId: number, loginUserId: number | null, lojaNome: string) => {
+        // 1. Perfil vinculado diretamente ao usuário do caixa (id_login)
+        if (loginUserId) {
+          const byUser = mecListArr.find(m => Number(m.user_id) === Number(loginUserId));
+          if (byUser) return { id: Number(byUser.id), nome: byUser.nome, isVirtual: false };
+        }
+        // 2. Perfil padrão "VENDAS (<LOJA>)" da respectiva unidade
+        const lojaNorm = String(lojaNome || '').toLowerCase().replace(/^4rodas\s+/i, '').trim();
+        const byStoreVendas = mecListArr.find(m => {
+          const n = String(m.nome || '').toLowerCase();
+          return n.includes('vendas') && (Number(m.tenant_id) === tenantId || (lojaNorm && n.includes(lojaNorm)));
+        });
+        if (byStoreVendas) return { id: Number(byStoreVendas.id), nome: byStoreVendas.nome, isVirtual: false };
+
+        // 3. Slot virtual determinístico por loja (-1000 - tenant_id)
+        const virtualId = -1000 - tenantId;
+        return { id: virtualId, nome: `Balcão (${lojaNome})`, isVirtual: true };
+      };
+
+      for (const row of balcaoRows as any[]) {
+        const tidRow = Number(row.tenant_id || 1);
+        const loginUid = row.id_login ? Number(row.id_login) : null;
+        const lojaNome = String(row.loja_nome || `Loja #${tidRow}`);
+        const target = findBalcaoTarget(tidRow, loginUid, lojaNome);
+
+        if (filtroMecId !== null && filtroMecId !== target.id) {
+          continue;
+        }
+
+        const isServico = row.tipo === 'service';
+        const qtd = Number(row.quant || 1);
+        const unitPrice = Number(row.unit_price || 0);
+        const totalItem = Number(row.total_item || unitPrice * qtd);
+
+        let mecStat = mecanicosStats.get(target.id);
+        if (!mecStat) {
+          mecStat = {
+            id: target.id,
+            nome: target.nome,
+            apelido: 'Vendas Balcão',
+            cpf: null,
+            telefone: null,
+            chave_pix: null,
+            comissao_servico_pct: 0,
+            comissao_peca_pct: 0,
+            ativo: true,
+            is_auxiliar: false,
+            qtd_os_set: new Set<string>(),
+            qtd_servicos: 0,
+            qtd_pecas: 0,
+            total_servicos: 0,
+            total_pecas: 0,
+            total_produzido: 0,
+            comissao_servicos: 0,
+            comissao_pecas: 0,
+            total_comissao: 0,
+            total_pago: target.id > 0 ? (pagamentosMap.get(target.id) || 0) : 0,
+            saldo_a_pagar: 0,
+            ticket_medio: 0,
+            share_pct: 0,
+          };
+          mecanicosStats.set(target.id, mecStat);
+        }
+
+        const pctAplicado = isServico ? mecStat.comissao_servico_pct : mecStat.comissao_peca_pct;
+        const comissaoLinha = (totalItem * pctAplicado) / 100;
+
+        if (isServico) {
+          faturamentoGeralServicos += totalItem;
+          totalComissaoServicosGeral += comissaoLinha;
+          mecStat.qtd_servicos += 1;
+          mecStat.total_servicos += totalItem;
+          mecStat.comissao_servicos += comissaoLinha;
+        } else {
+          faturamentoGeralPecas += totalItem;
+          totalComissaoPecasGeral += comissaoLinha;
+          mecStat.qtd_pecas += 1;
+          mecStat.total_pecas += totalItem;
+          mecStat.comissao_pecas += comissaoLinha;
+        }
+        totalComissoesGeral += comissaoLinha;
+        mecStat.total_produzido += totalItem;
+        mecStat.total_comissao += comissaoLinha;
+
+        const docKey = `balcao_${row.controle}`;
+        osDistintasTotal.add(docKey);
+        mecStat.qtd_os_set.add(docKey);
+
+        extratoItens.push({
+          item_id: `balcao_${row.mov_id}`,
+          order_id: docKey,
+          os_numero: String(row.controle),
+          plate: 'BALCÃO',
+          model: lojaNome,
+          mileage: 0,
+          client_name: row.client_name || 'Consumidor Final',
+          client_phone: row.client_phone || '',
+          order_status: 'closed',
+          venda_controle: row.controle,
+          origem: 'balcao',
+          data_referencia: row.data_venda,
+          data_os: row.data_venda,
+          data_fechamento: row.data_venda,
+          descricao: row.description,
+          codigo: row.code,
+          tipo: row.tipo,
+          quantidade: qtd,
+          unit_price: unitPrice,
+          labor_price: 0,
+          total_item: totalItem,
+          valor_base: totalItem,
+          valor_total_linha: totalItem,
+          valor_mao_de_obra: isServico ? totalItem : 0,
+          mecanico_id: target.id,
+          mecanico_nome: mecStat.nome,
+          auxiliar_id: null,
+          auxiliar_nome: null,
+          comissao_pct: pctAplicado,
+          comissao_valor: comissaoLinha,
+        });
+      }
+    }
+
     // Calcula percentual de participação (share) e saldos por mecânico
     const listaMecanicos = Array.from(mecanicosStats.values())
       .filter(m => m.id !== 0 || m.total_produzido > 0)
@@ -7703,11 +7871,11 @@ router.get('/oficina/produtividade', async (req: Request, res: Response) => {
           share_pct: sharePct,
         };
       })
-      .sort((a, b) => b.total_servicos - a.total_servicos);
+      .sort((a, b) => (b.total_servicos - a.total_servicos) || (b.total_produzido - a.total_produzido));
 
     // Se houver filtro de mecânico específico, filtra o ranking retornado para apenas ele
     let mecanicosRetorno = listaMecanicos;
-    if (filtroMecId) {
+    if (filtroMecId !== null) {
       mecanicosRetorno = listaMecanicos.filter(m => m.id === filtroMecId);
     }
 
