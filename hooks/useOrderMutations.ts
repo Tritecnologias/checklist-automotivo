@@ -56,11 +56,20 @@ export function useUpdateQuantity(orderId: string) {
         if (!prev) return prev;
         return {
           ...prev,
-          items: prev.items.map((i) =>
-            i.id === itemId
-              ? { ...i, quantity, total: quantity * i.unitPrice }
-              : i,
-          ),
+          items: prev.items.map((i) => {
+            if (i.id !== itemId) return i;
+            const oldQty = i.quantity || 1;
+            const oldLabor = i.laborPrice ?? 0;
+            const newLabor = oldQty > 0 && oldLabor > 0
+              ? Number(((oldLabor / oldQty) * quantity).toFixed(2))
+              : oldLabor;
+            return {
+              ...i,
+              quantity,
+              total: Number((quantity * i.unitPrice).toFixed(2)),
+              laborPrice: newLabor,
+            };
+          }),
         };
       });
       return { snapshot };

@@ -2542,6 +2542,7 @@ function ItemsTable({
               <th className="px-5 py-3 text-right">Unitário</th>
               <th className="px-5 py-3 text-right">Total Peça</th>
               <th className="px-5 py-3 text-right">Mão de Obra</th>
+              <th className="px-5 py-3 text-right">Total Geral</th>
               {!isClosed && <th className="px-5 py-3 text-right w-16">Ações</th>}
             </tr>
           </thead>
@@ -2755,6 +2756,9 @@ function ItemsTable({
                       {(item.laborPrice ?? 0) > 0 ? currency(item.laborPrice) : '—'}
                     </span>
                   )}
+                </td>
+                <td className="px-5 py-3 text-right font-bold font-mono text-emerald-400">
+                  {currency((item.total ?? 0) + (item.laborPrice ?? 0))}
                 </td>
                 {!isClosed && (
                   <td className="px-5 py-3 text-right">

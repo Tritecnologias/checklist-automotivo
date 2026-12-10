@@ -1395,9 +1395,15 @@ router.patch('/:id/items/:itemId', async (req: Request, res: Response) => {
     const item = (rows as Record<string, unknown>[])[0];
     if (!item) { res.status(404).json({ message: 'Item não encontrado' }); return; }
 
-    const qty = quantity !== undefined ? Number(quantity) : Number(item.quantity);
+    const oldQty = Number(item.quantity);
+    const qty = quantity !== undefined ? Number(quantity) : oldQty;
     let unitPrice = Number(item.unit_price);
     let total = Number(item.total);
+    let laborPrice = Number(item.labor_price || 0);
+
+    if (quantity !== undefined && oldQty > 0 && qty !== oldQty && laborPrice > 0) {
+      laborPrice = Number(((laborPrice / oldQty) * qty).toFixed(2));
+    }
 
     if (reqTotal !== undefined) {
       total = Number(Number(reqTotal).toFixed(2));
@@ -1412,16 +1418,16 @@ router.patch('/:id/items/:itemId', async (req: Request, res: Response) => {
     let comissaoVal = item.comissao_valor !== null ? Number(item.comissao_valor) : null;
     if (item.comissao_pct !== null && item.comissao_pct !== undefined) {
       const isServ = item.type === 'service';
-      const base = isServ ? (total + Number(item.labor_price || 0)) : total;
+      const base = isServ ? (total + laborPrice) : total;
       comissaoVal = (base * Number(item.comissao_pct)) / 100;
     }
 
     await pool.execute(
-      'UPDATE os_order_items SET quantity = ?, unit_price = ?, total = ?, comissao_valor = ? WHERE id = ?',
-      [qty, unitPrice, total, comissaoVal, req.params.itemId],
+      'UPDATE os_order_items SET quantity = ?, unit_price = ?, labor_price = ?, total = ?, comissao_valor = ? WHERE id = ?',
+      [qty, unitPrice, laborPrice, total, comissaoVal, req.params.itemId],
     );
 
-    await syncExecutantesValues(req.params.id, req.params.itemId, String(item.type), total, Number(item.labor_price || 0));
+    await syncExecutantesValues(req.params.id, req.params.itemId, String(item.type), total, laborPrice);
 
     await recalcTotal(req.params.id);
 
@@ -1432,6 +1438,7 @@ router.patch('/:id/items/:itemId', async (req: Request, res: Response) => {
       type: item.type,
       quantity: qty,
       unitPrice,
+      laborPrice,
       total,
       mecanicoId: item.mecanico_id ? Number(item.mecanico_id) : null,
       mecanicoNome: item.mecanico_nome ?? null,

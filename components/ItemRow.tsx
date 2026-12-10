@@ -236,14 +236,23 @@ export function ItemRow({
         </TouchableOpacity>
       </View>
 
-      {/* Linha separada de Mão de Obra (M.O.) com lápis para editar */}
-      <View className="mt-2.5 pt-2 border-t border-dashed border-gray-100 dark:border-slate-800 flex-row items-center justify-between">
-        <View className="flex-row items-center gap-1.5">
+      {/* Linha separada de Mão de Obra (M.O.), Total Geral combinado e botão de editar */}
+      <View className="mt-2.5 pt-2 border-t border-dashed border-gray-100 dark:border-slate-800 flex-row items-center justify-between gap-2">
+        <View className="flex-row items-center gap-1 flex-wrap">
           <Text className="text-xs text-gray-500 dark:text-slate-400 font-medium">
-            Mão de Obra:
+            M.O.:
           </Text>
           <Text className={`text-xs font-bold font-mono ${(item.laborPrice ?? 0) > 0 ? 'text-blue-600 dark:text-blue-400' : 'text-gray-400 dark:text-slate-500'}`}>
             {(item.laborPrice ?? 0) > 0 ? currency(item.laborPrice) : 'R$ 0,00'}
+          </Text>
+        </View>
+
+        <View className="items-center px-2">
+          <Text className="text-[10px] uppercase font-bold text-gray-500 dark:text-slate-400">
+            Total Geral
+          </Text>
+          <Text className="text-xs font-extrabold text-emerald-600 dark:text-emerald-400 font-mono">
+            {currency((item.total ?? 0) + (item.laborPrice ?? 0))}
           </Text>
         </View>
 
