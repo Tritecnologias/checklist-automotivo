@@ -18,6 +18,7 @@ import {
   Check,
   ChevronRight,
   TrendingUp,
+  Trash2,
 } from 'lucide-react'
 import { api } from '../lib/api'
 import StatusBadge from '../components/StatusBadge'
@@ -64,8 +65,11 @@ export default function Quotes() {
   const [lookupLoading, setLookupLoading]   = useState(false)
   const [lookupFeedback, setLookupFeedback] = useState<string | null>(null)
 
-  const { currentTenant } = useAuth()
+  const { user, currentTenant } = useAuth()
   const tid = currentTenant?.id ?? null
+  const canDeleteOrder = user?.role === 'owner' || user?.role === 'manager'
+  const [quoteToDelete, setQuoteToDelete] = useState<Order | null>(null)
+  const [deleteError, setDeleteError] = useState('')
 
   // Consulta de ordens
   const { data: orders = [], isLoading, isError, refetch, isFetching } = useQuery({
@@ -80,6 +84,18 @@ export default function Quotes() {
     onSuccess: (updated) => {
       qc.invalidateQueries({ queryKey: ['orders'] })
       qc.setQueryData(['order', updated.id], updated)
+    },
+  })
+
+  const { mutate: handleDeleteQuote, isPending: deletingQuote } = useMutation({
+    mutationFn: (id: string) => api.deleteOrder(id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['orders'] })
+      setQuoteToDelete(null)
+      setDeleteError('')
+    },
+    onError: (err: any) => {
+      setDeleteError(err?.message || 'Erro ao excluir orçamento.')
     },
   })
 
@@ -735,6 +751,20 @@ export default function Quotes() {
                               <span>Detalhes</span>
                               <ChevronRight className="w-3 h-3" />
                             </Link>
+
+                            {canDeleteOrder && !o.vendaControle && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDeleteError('')
+                                  setQuoteToDelete(o)
+                                }}
+                                className="p-1.5 bg-red-600/10 hover:bg-red-600/20 text-red-400 hover:text-red-300 rounded-lg text-xs transition-colors"
+                                title="Excluir Orçamento"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -965,6 +995,82 @@ export default function Quotes() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* Modal — Confirmar Exclusão de Orçamento */}
+      {quoteToDelete && (
+        <div className="fixed inset-0 bg-black/75 flex items-center justify-center z-50 px-4">
+          <div className="bg-slate-900 rounded-2xl border border-red-900/50 p-6 w-full max-w-md shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-bold text-white">Excluir Orçamento</h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Ação definitiva para limpeza de registros em aberto ou duplicados.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQuoteToDelete(null)}
+                className="text-slate-400 hover:text-white text-lg leading-none px-1"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3.5 space-y-1.5 text-xs">
+              <div className="flex justify-between">
+                <span className="text-slate-400">Orçamento:</span>
+                <span className="font-mono font-semibold text-purple-300">
+                  #{quoteToDelete.id.split('-')[0].toUpperCase()}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400">Placa / Veículo:</span>
+                <span className="font-semibold text-white">
+                  {quoteToDelete.vehicle.plate} — {quoteToDelete.vehicle.model}
+                </span>
+              </div>
+              {quoteToDelete.client?.name && (
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Cliente:</span>
+                  <span className="text-slate-200">{quoteToDelete.client.name}</span>
+                </div>
+              )}
+              <div className="flex justify-between">
+                <span className="text-slate-400">Valor:</span>
+                <span className="font-semibold text-emerald-400">{currency(quoteToDelete.totalAmount)}</span>
+              </div>
+            </div>
+
+            {deleteError && (
+              <div className="bg-red-950/50 border border-red-800 rounded-xl px-3.5 py-2 text-red-300 text-xs">
+                {deleteError}
+              </div>
+            )}
+
+            <p className="text-xs text-amber-300/90 bg-amber-950/30 border border-amber-900/40 rounded-xl px-3.5 py-2.5">
+              Esta ação removerá permanentemente este orçamento e seus itens da listagem.
+            </p>
+
+            <div className="flex gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setQuoteToDelete(null)}
+                disabled={deletingQuote}
+                className="flex-1 py-2.5 rounded-xl border border-slate-700 text-sm font-medium text-slate-300 hover:bg-slate-800 transition-colors"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDeleteQuote(quoteToDelete.id)}
+                disabled={deletingQuote}
+                className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-sm font-semibold disabled:opacity-50 transition-colors"
+              >
+                {deletingQuote ? 'Excluindo…' : 'Confirmar Exclusão'}
+              </button>
+            </div>
           </div>
         </div>
       )}

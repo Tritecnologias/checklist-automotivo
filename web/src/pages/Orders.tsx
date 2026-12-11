@@ -5,7 +5,7 @@ import { api, oficinaApi } from '../lib/api'
 import StatusBadge from '../components/StatusBadge'
 import type { Order, OrderStatus, Mecanico } from '../types'
 import { useAuth } from '../contexts/AuthContext'
-import { Wrench, ChevronLeft, ChevronRight, ArrowLeftRight } from 'lucide-react'
+import { Wrench, ChevronLeft, ChevronRight, ArrowLeftRight, Trash2 } from 'lucide-react'
 import { lookupCep, formatCep } from '../lib/cep'
 
 const currency = (v: number) =>
@@ -30,8 +30,11 @@ const STATUS_TABS: { key: StatusFilter; label: string }[] = [
 export default function Orders() {
   const navigate = useNavigate()
   const qc = useQueryClient()
-  const { currentTenant } = useAuth()
+  const { user, currentTenant } = useAuth()
   const tid = currentTenant?.id ?? null
+  const canDeleteOrder = user?.role === 'owner' || user?.role === 'manager'
+  const [orderToDelete, setOrderToDelete] = useState<Order | null>(null)
+  const [deleteError, setDeleteError] = useState('')
   const [search, setSearch]       = useState('')
   const [statusFilter, setStatus] = useState<StatusFilter>('all')
   const [mecanicoFilter, setMecanicoFilter] = useState<string>('all')
@@ -237,6 +240,18 @@ export default function Orders() {
       setLookupLoading(false)
     }
   }
+
+  const { mutate: handleDeleteOrder, isPending: deletingOrder } = useMutation({
+    mutationFn: (id: string) => api.deleteOrder(id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['orders'] })
+      setOrderToDelete(null)
+      setDeleteError('')
+    },
+    onError: (err: any) => {
+      setDeleteError(err?.message || 'Erro ao excluir Ordem de Serviço.')
+    },
+  })
 
   const { mutate: handleCreate, isPending: creating } = useMutation({
     mutationFn: () => {
@@ -533,13 +548,28 @@ export default function Orders() {
                           {fmtDate(o.createdAt)}
                         </td>
                         <td className="px-3.5 py-3 text-right whitespace-nowrap">
-                          <Link
-                            to={`/orders/${o.id}`}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-blue-600/10 text-blue-400 hover:bg-blue-600/20 hover:text-blue-300 transition-colors"
-                          >
-                            <span>Ver</span>
-                            <span>→</span>
-                          </Link>
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <Link
+                              to={`/orders/${o.id}`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-blue-600/10 text-blue-400 hover:bg-blue-600/20 hover:text-blue-300 transition-colors"
+                            >
+                              <span>Ver</span>
+                              <span>→</span>
+                            </Link>
+                            {canDeleteOrder && !o.vendaControle && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDeleteError('')
+                                  setOrderToDelete(o)
+                                }}
+                                title="Excluir OS / Orçamento"
+                                className="inline-flex items-center justify-center p-1.5 rounded-lg text-xs font-semibold bg-red-600/10 text-red-400 hover:bg-red-600/20 hover:text-red-300 transition-colors"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -943,6 +973,84 @@ export default function Orders() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* Modal — Confirmar Exclusão de OS / Orçamento */}
+      {orderToDelete && (
+        <div className="fixed inset-0 bg-black/75 flex items-center justify-center z-50 px-4">
+          <div className="bg-slate-900 rounded-2xl border border-red-900/50 p-6 w-full max-w-md shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-bold text-white">
+                  Excluir {orderToDelete.status === 'quote' ? 'Orçamento' : 'Ordem de Serviço'}
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Ação definitiva para limpeza de registros em aberto ou duplicados.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOrderToDelete(null)}
+                className="text-slate-400 hover:text-white text-lg leading-none px-1"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3.5 space-y-1.5 text-xs">
+              <div className="flex justify-between">
+                <span className="text-slate-400">Registro:</span>
+                <span className="font-mono font-semibold text-white">
+                  #{orderToDelete.id.split('-')[0].toUpperCase()}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400">Placa / Veículo:</span>
+                <span className="font-semibold text-white">
+                  {orderToDelete.vehicle.plate} — {orderToDelete.vehicle.model}
+                </span>
+              </div>
+              {orderToDelete.client?.name && (
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Cliente:</span>
+                  <span className="text-slate-200">{orderToDelete.client.name}</span>
+                </div>
+              )}
+              <div className="flex justify-between">
+                <span className="text-slate-400">Valor:</span>
+                <span className="font-semibold text-emerald-400">{currency(orderToDelete.totalAmount)}</span>
+              </div>
+            </div>
+
+            {deleteError && (
+              <div className="bg-red-950/50 border border-red-800 rounded-xl px-3.5 py-2 text-red-300 text-xs">
+                {deleteError}
+              </div>
+            )}
+
+            <p className="text-xs text-amber-300/90 bg-amber-950/30 border border-amber-900/40 rounded-xl px-3.5 py-2.5">
+              Esta ação removerá permanentemente este lançamento e seus itens da fila de atendimentos ativos.
+            </p>
+
+            <div className="flex gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setOrderToDelete(null)}
+                disabled={deletingOrder}
+                className="flex-1 py-2.5 rounded-xl border border-slate-700 text-sm font-medium text-slate-300 hover:bg-slate-800 transition-colors"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDeleteOrder(orderToDelete.id)}
+                disabled={deletingOrder}
+                className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-sm font-semibold disabled:opacity-50 transition-colors"
+              >
+                {deletingOrder ? 'Excluindo…' : 'Confirmar Exclusão'}
+              </button>
+            </div>
           </div>
         </div>
       )}

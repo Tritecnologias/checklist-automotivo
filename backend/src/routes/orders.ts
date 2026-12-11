@@ -2356,6 +2356,11 @@ router.patch('/:id/client', async (req: Request, res: Response) => {
 
 router.delete('/:id', async (req: Request, res: Response) => {
   const user = req.user as JwtPayload;
+  if (!['owner', 'manager'].includes(String(user?.role || '').toLowerCase())) {
+    res.status(403).json({ message: 'Apenas Proprietário ou Gerente têm permissão para excluir Ordens de Serviço e Orçamentos.' });
+    return;
+  }
+
   const osId = String(req.params.id);
   const conn = await pool.getConnection();
   try {
