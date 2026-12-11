@@ -4007,65 +4007,61 @@ router.get('/clientes/:id/historico', requireManagerUp, async (req, res) => {
       }
     }
 
-    // (b) Pelo telefone/celular
+    const hadInitialPlate = matchedPlates.size > 0;
+
+    // (b) Pelo telefone/celular (apenas quando não conflita com CPF ou placa já identificada)
     const phoneDigits = cleanCel.length >= 8 ? cleanCel : (cleanTel.length >= 8 ? cleanTel : '');
     if (phoneDigits.length >= 8) {
       const phoneEnd = phoneDigits.slice(-8);
-      const [siblingsByPhone] = await pool.query<any>(
-        `SELECT id, nome_cliente, inf_adicional FROM cad_clientes
-         WHERE inativo = 0 AND (
-           REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(telefone, ''), ' ', ''), '-', ''), '(', ''), ')', ''), '+', '') LIKE ?
-           OR REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(celular, ''), ' ', ''), '-', ''), '(', ''), ')', ''), '+', '') LIKE ?
-         )`,
-        [`%${phoneEnd}%`, `%${phoneEnd}%`]
-      ).catch(() => [[]]);
-      for (const s of (siblingsByPhone || []) as any[]) {
-        matchedClientIds.add(Number(s.id));
-        const sp = extractPlate(s.nome_cliente) || extractPlate(s.inf_adicional);
-        if (sp) matchedPlates.add(sp.replace(/[-\s]/g, '').toUpperCase());
+      if (!/^(\d)\1+$/.test(phoneEnd)) {
+        const [siblingsByPhone] = await pool.query<any>(
+          `SELECT id, nome_cliente, inf_adicional, cpf_cnpj FROM cad_clientes
+           WHERE inativo = 0 AND (
+             REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(telefone, ''), ' ', ''), '-', ''), '(', ''), ')', ''), '+', '') LIKE ?
+             OR REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(celular, ''), ' ', ''), '-', ''), '(', ''), ')', ''), '+', '') LIKE ?
+           )`,
+          [`%${phoneEnd}%`, `%${phoneEnd}%`]
+        ).catch(() => [[]]);
+        for (const s of (siblingsByPhone || []) as any[]) {
+          const sibDoc = String(s.cpf_cnpj || '').replace(/\D/g, '');
+          if (cleanDoc.length >= 11 && sibDoc.length >= 11 && sibDoc !== cleanDoc) continue;
+
+          const sp = extractPlate(s.nome_cliente) || extractPlate(s.inf_adicional);
+          const normSp = sp ? sp.replace(/[-\s]/g, '').toUpperCase() : '';
+          if (hadInitialPlate && normSp && !matchedPlates.has(normSp)) continue;
+
+          matchedClientIds.add(Number(s.id));
+          if (!hadInitialPlate && normSp) matchedPlates.add(normSp);
+        }
       }
     }
 
-    // (c) Por nome similar em cad_clientes (ex: 'ALEXANDRE CUNHA MARINHO HMF3652')
-    if (cleanNomeCliente.length >= 5) {
-      const [siblingsByName] = await pool.query<any>(
-        `SELECT id, nome_cliente, inf_adicional FROM cad_clientes
-         WHERE inativo = 0 AND UPPER(nome_cliente) LIKE ?`,
-        [`%${cleanNomeCliente.slice(0, 30)}%`]
-      ).catch(() => [[]]);
-      for (const s of (siblingsByName || []) as any[]) {
-        matchedClientIds.add(Number(s.id));
-        const sp = extractPlate(s.nome_cliente) || extractPlate(s.inf_adicional);
-        if (sp) matchedPlates.add(sp.replace(/[-\s]/g, '').toUpperCase());
+    // (c) Removido match amplo por nome (LIKE '%nome%') para evitar vazamento entre homônimos (ex: vários 'FABIO')
+
+    // 3. Localizar placas gravadas em os_orders apenas quando o cadastro não possui placa própria
+    if (!hadInitialPlate) {
+      const osPlatesWhere: string[] = ['client_id IN (?)'];
+      const osPlatesParams: any[] = [[...matchedClientIds]];
+      if (cleanDoc.length >= 11) {
+        osPlatesWhere.push("REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(client_document, ''), '.', ''), '-', ''), '/', ''), ' ', '') = ?");
+        osPlatesParams.push(cleanDoc);
       }
-    }
+      if (phoneDigits.length >= 8 && !/^(\d)\1+$/.test(phoneDigits.slice(-8))) {
+        osPlatesWhere.push("REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(client_phone, ''), ' ', ''), '-', ''), '(', ''), ')', ''), '+', '') LIKE ?");
+        osPlatesParams.push(`%${phoneDigits.slice(-8)}%`);
+      }
 
-    // 3. Localizar placas gravadas em os_orders para este cliente, documento, telefone ou nome
-    const osPlatesWhere: string[] = ['client_id IN (?)'];
-    const osPlatesParams: any[] = [[...matchedClientIds]];
-    if (cleanDoc.length >= 8) {
-      osPlatesWhere.push("REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(client_document, ''), '.', ''), '-', ''), '/', ''), ' ', '') = ?");
-      osPlatesParams.push(cleanDoc);
-    }
-    if (phoneDigits.length >= 8) {
-      osPlatesWhere.push("REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(client_phone, ''), ' ', ''), '-', ''), '(', ''), ')', ''), '+', '') LIKE ?");
-      osPlatesParams.push(`%${phoneDigits.slice(-8)}%`);
-    }
-    if (cleanNomeCliente.length >= 5) {
-      osPlatesWhere.push("UPPER(TRIM(client_name)) = UPPER(?)");
-      osPlatesParams.push(cleanNomeCliente);
-    }
-
-    const [knownOsPlates] = await pool.query<any>(
-      `SELECT DISTINCT UPPER(REPLACE(REPLACE(plate, '-', ''), ' ', '')) as pl
-       FROM os_orders
-       WHERE plate IS NOT NULL AND plate != '' AND (${osPlatesWhere.join(' OR ')})
-       LIMIT 30`,
-      osPlatesParams
-    ).catch(() => [[]]);
-    for (const row of (knownOsPlates || []) as any[]) {
-      if (row.pl && row.pl.length >= 6) {
-        matchedPlates.add(row.pl);
+      const [knownOsPlates] = await pool.query<any>(
+        `SELECT DISTINCT UPPER(REPLACE(REPLACE(plate, '-', ''), ' ', '')) as pl
+         FROM os_orders
+         WHERE plate IS NOT NULL AND plate != '' AND (${osPlatesWhere.join(' OR ')})
+         LIMIT 30`,
+        osPlatesParams
+      ).catch(() => [[]]);
+      for (const row of (knownOsPlates || []) as any[]) {
+        if (row.pl && row.pl.length >= 6) {
+          matchedPlates.add(row.pl);
+        }
       }
     }
 
@@ -4076,11 +4072,11 @@ router.get('/clientes/:id/historico', requireManagerUp, async (req, res) => {
     const search = req.query.search ? String(req.query.search).trim() : '';
     const tipoFiltro = req.query.tipo ? String(req.query.tipo).trim() : 'todos'; // 'todos' | 'vendas' | 'os'
 
-    // 4. Montar osBaseWhere para buscar TODAS as ordens de serviço do cliente
+    // 4. Montar osBaseWhere para buscar as ordens de serviço do cliente/veículo
     const osBaseWhere: string[] = ['o.client_id IN (?)'];
     const osBaseParams: any[] = [[...matchedClientIds]];
 
-    if (cleanDoc.length >= 8) {
+    if (cleanDoc.length >= 11) {
       osBaseWhere.push(`(
         o.client_document = ?
         OR REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(o.client_document, ''), '.', ''), '-', ''), '/', ''), ' ', '') = ?
@@ -4093,31 +4089,18 @@ router.get('/clientes/:id/historico', requireManagerUp, async (req, res) => {
       osBaseParams.push([...matchedPlates]);
     }
 
-    if (phoneDigits.length >= 8) {
+    if (phoneDigits.length >= 8 && !/^(\d)\1+$/.test(phoneDigits.slice(-8))) {
       osBaseWhere.push("REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(o.client_phone, ''), ' ', ''), '-', ''), '(', ''), ')', ''), '+', '') LIKE ?");
       osBaseParams.push(`%${phoneDigits.slice(-8)}%`);
     }
 
-    if (cleanNomeCliente.length >= 4) {
-      const nomeSemPrep = cleanNomeCliente.replace(/\b(DA|DE|DO|DOS|DAS)\b/gi, ' ').replace(/\s+/g, ' ').trim();
-      osBaseWhere.push(`(
-        UPPER(TRIM(o.client_name)) = UPPER(?)
-        OR UPPER(TRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(o.client_name, ' DA ', ' '), ' DE ', ' '), ' DO ', ' '), ' DOS ', ' '), ' DAS ', ' '))) = UPPER(?)
-      )`);
-      osBaseParams.push(cleanNomeCliente, nomeSemPrep);
-
-      const nameWords = cleanNomeCliente.split(/\s+/).filter(w => w.length >= 3 && !['DOS', 'DAS', 'DE', 'DA', 'DO'].includes(w.toUpperCase()));
-      if (nameWords.length >= 3) {
-        const wordLikes = nameWords.map(() => 'UPPER(o.client_name) LIKE ?').join(' AND ');
-        osBaseWhere.push(`(${wordLikes})`);
-        for (const w of nameWords) {
-          osBaseParams.push(`%${w.toUpperCase()}%`);
-        }
-      }
-    }
-
     const osWhereClauses: string[] = [`(${osBaseWhere.join(' OR ')})`];
     const osParams: any[] = [...osBaseParams];
+
+    if (hadInitialPlate && matchedPlates.size > 0) {
+      osWhereClauses.push("(o.plate IS NULL OR TRIM(o.plate) = '' OR REPLACE(REPLACE(UPPER(o.plate), '-', ''), ' ', '') IN (?))");
+      osParams.push([...matchedPlates]);
+    }
 
     if (tenantIdQuery && tenantIdQuery !== 'todos' && tenantIdQuery !== 'all' && Number(tenantIdQuery) > 0) {
       osWhereClauses.push('(o.tenant_id = ? OR o.tenant_id IS NULL)');
