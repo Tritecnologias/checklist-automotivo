@@ -4005,7 +4005,7 @@ router.get('/clientes/:id/historico', requireManagerUp, async (req, res) => {
       for (const s of (siblingsByDoc || []) as any[]) {
         const sp = extractPlate(s.nome_cliente) || extractPlate(s.inf_adicional);
         const normSp = sp ? sp.replace(/[-\s]/g, '').toUpperCase() : '';
-        if (hadInitialPlate && normSp && !matchedPlates.has(normSp)) continue;
+        if (hadInitialPlate && (!normSp || !matchedPlates.has(normSp))) continue;
 
         matchedClientIds.add(Number(s.id));
         if (!hadInitialPlate && normSp) matchedPlates.add(normSp);
@@ -4031,7 +4031,7 @@ router.get('/clientes/:id/historico', requireManagerUp, async (req, res) => {
 
           const sp = extractPlate(s.nome_cliente) || extractPlate(s.inf_adicional);
           const normSp = sp ? sp.replace(/[-\s]/g, '').toUpperCase() : '';
-          if (hadInitialPlate && normSp && !matchedPlates.has(normSp)) continue;
+          if (hadInitialPlate && (!normSp || !matchedPlates.has(normSp))) continue;
 
           matchedClientIds.add(Number(s.id));
           if (!hadInitialPlate && normSp) matchedPlates.add(normSp);
@@ -4079,7 +4079,7 @@ router.get('/clientes/:id/historico', requireManagerUp, async (req, res) => {
     const osBaseWhere: string[] = ['o.client_id IN (?)'];
     const osBaseParams: any[] = [[...matchedClientIds]];
 
-    if (cleanDoc.length >= 11) {
+    if (!hadInitialPlate && cleanDoc.length >= 11) {
       osBaseWhere.push(`(
         o.client_document = ?
         OR REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(o.client_document, ''), '.', ''), '-', ''), '/', ''), ' ', '') = ?
@@ -4092,7 +4092,7 @@ router.get('/clientes/:id/historico', requireManagerUp, async (req, res) => {
       osBaseParams.push([...matchedPlates]);
     }
 
-    if (phoneDigits.length >= 8 && !/^(\d)\1+$/.test(phoneDigits.slice(-8))) {
+    if (!hadInitialPlate && phoneDigits.length >= 8 && !/^(\d)\1+$/.test(phoneDigits.slice(-8))) {
       osBaseWhere.push("REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(o.client_phone, ''), ' ', ''), '-', ''), '(', ''), ')', ''), '+', '') LIKE ?");
       osBaseParams.push(`%${phoneDigits.slice(-8)}%`);
     }
