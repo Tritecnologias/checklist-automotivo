@@ -3989,9 +3989,11 @@ router.get('/clientes/:id/historico', requireManagerUp, async (req, res) => {
     const pInf = extractPlate(cliente.inf_adicional);
     if (pInf) matchedPlates.add(pInf.replace(/[-\s]/g, '').toUpperCase());
 
+    const hadInitialPlate = matchedPlates.size > 0;
+
     // 2. Localizar cadastros correlatos em cad_clientes
-    // (a) Pelo mesmo CPF/CNPJ
-    if (cleanDoc.length >= 8) {
+    // (a) Pelo mesmo CPF/CNPJ (apenas CPF 11 dígitos ou CNPJ 14 dígitos válidos, sem conflito de placa)
+    if ((cleanDoc.length === 11 || cleanDoc.length === 14) && !/^(\d)\1+$/.test(cleanDoc)) {
       const [siblingsByDoc] = await pool.query<any>(
         `SELECT id, nome_cliente, inf_adicional FROM cad_clientes
          WHERE inativo = 0 AND (
@@ -4001,13 +4003,14 @@ router.get('/clientes/:id/historico', requireManagerUp, async (req, res) => {
         [cleanDoc, rawDoc]
       ).catch(() => [[]]);
       for (const s of (siblingsByDoc || []) as any[]) {
-        matchedClientIds.add(Number(s.id));
         const sp = extractPlate(s.nome_cliente) || extractPlate(s.inf_adicional);
-        if (sp) matchedPlates.add(sp.replace(/[-\s]/g, '').toUpperCase());
+        const normSp = sp ? sp.replace(/[-\s]/g, '').toUpperCase() : '';
+        if (hadInitialPlate && normSp && !matchedPlates.has(normSp)) continue;
+
+        matchedClientIds.add(Number(s.id));
+        if (!hadInitialPlate && normSp) matchedPlates.add(normSp);
       }
     }
-
-    const hadInitialPlate = matchedPlates.size > 0;
 
     // (b) Pelo telefone/celular (apenas quando não conflita com CPF ou placa já identificada)
     const phoneDigits = cleanCel.length >= 8 ? cleanCel : (cleanTel.length >= 8 ? cleanTel : '');
@@ -4094,13 +4097,17 @@ router.get('/clientes/:id/historico', requireManagerUp, async (req, res) => {
       osBaseParams.push(`%${phoneDigits.slice(-8)}%`);
     }
 
-    const osWhereClauses: string[] = [`(${osBaseWhere.join(' OR ')})`];
-    const osParams: any[] = [...osBaseParams];
+    const osScopedClauses: string[] = [`(${osBaseWhere.join(' OR ')})`];
+    const osScopedParams: any[] = [...osBaseParams];
 
     if (hadInitialPlate && matchedPlates.size > 0) {
-      osWhereClauses.push("(o.plate IS NULL OR TRIM(o.plate) = '' OR REPLACE(REPLACE(UPPER(o.plate), '-', ''), ' ', '') IN (?))");
-      osParams.push([...matchedPlates]);
+      osScopedClauses.push("(o.plate IS NULL OR TRIM(o.plate) = '' OR REPLACE(REPLACE(UPPER(o.plate), '-', ''), ' ', '') IN (?))");
+      osScopedParams.push([...matchedPlates]);
     }
+
+    const osScopedWhereSql = osScopedClauses.join(' AND ');
+    const osWhereClauses: string[] = [...osScopedClauses];
+    const osParams: any[] = [...osScopedParams];
 
     if (tenantIdQuery && tenantIdQuery !== 'todos' && tenantIdQuery !== 'all' && Number(tenantIdQuery) > 0) {
       osWhereClauses.push('(o.tenant_id = ? OR o.tenant_id IS NULL)');
@@ -4207,10 +4214,10 @@ router.get('/clientes/:id/historico', requireManagerUp, async (req, res) => {
       const [[kmRow]] = await pool.query<any>(
         `SELECT o.id, o.mileage, COALESCE(o.closed_at, o.created_at) AS data_ref
          FROM os_orders o
-         WHERE (${osBaseWhere.join(' OR ')}) AND COALESCE(o.mileage, 0) > 0
+         WHERE ${osScopedWhereSql} AND COALESCE(o.mileage, 0) > 0
          ORDER BY COALESCE(o.closed_at, o.created_at) DESC
          LIMIT 1`,
-        osBaseParams
+        osScopedParams
       );
       if (kmRow) {
         ultimoKmInfo = {
@@ -4224,7 +4231,7 @@ router.get('/clientes/:id/historico', requireManagerUp, async (req, res) => {
         `SELECT o.id, COALESCE(o.mileage, 0) AS mileage, COALESCE(o.closed_at, o.created_at) AS data_ref, oi.description
          FROM os_orders o
          JOIN os_order_items oi ON oi.order_id = o.id
-         WHERE (${osBaseWhere.join(' OR ')})
+         WHERE ${osScopedWhereSql}
            AND (
              LOWER(oi.description) LIKE '%oleo%'
              OR LOWER(oi.description) LIKE '%óleo%'
@@ -4233,7 +4240,7 @@ router.get('/clientes/:id/historico', requireManagerUp, async (req, res) => {
            )
          ORDER BY COALESCE(o.closed_at, o.created_at) DESC, (COALESCE(o.mileage, 0) > 0) DESC
          LIMIT 50`,
-        osBaseParams
+        osScopedParams
       );
 
       for (const r of (oilRows || []) as any[]) {
@@ -4260,16 +4267,27 @@ router.get('/clientes/:id/historico', requireManagerUp, async (req, res) => {
     }
 
     // 2. Condições de busca para Vendas no ERP
-    // Inclui vendas diretas do cliente e vendas originadas das OS deste cliente
+    // Inclui vendas diretas do cliente e vendas originadas das OS deste cliente/veículo
     const vendasWhereClauses: string[] = [
       `(v.id_cliente IN (?) OR EXISTS (
          SELECT 1 FROM os_orders o
-         WHERE (${osBaseWhere.join(' OR ')})
+         WHERE ${osScopedWhereSql}
            AND o.venda_controle IS NOT NULL
            AND CONVERT(o.venda_controle USING utf8mb4) COLLATE utf8mb4_unicode_ci = CONVERT(v.controle USING utf8mb4) COLLATE utf8mb4_unicode_ci
        ))`
     ];
-    const vendasParams: any[] = [[...matchedClientIds], ...osBaseParams];
+    const vendasParams: any[] = [[...matchedClientIds], ...osScopedParams];
+
+    if (hadInitialPlate && matchedPlates.size > 0) {
+      vendasWhereClauses.push(`NOT EXISTS (
+        SELECT 1 FROM os_orders op
+        WHERE op.venda_controle IS NOT NULL
+          AND CONVERT(op.venda_controle USING utf8mb4) COLLATE utf8mb4_unicode_ci = CONVERT(v.controle USING utf8mb4) COLLATE utf8mb4_unicode_ci
+          AND op.plate IS NOT NULL AND TRIM(op.plate) != ''
+          AND REPLACE(REPLACE(UPPER(op.plate), '-', ''), ' ', '') NOT IN (?)
+      )`);
+      vendasParams.push([...matchedPlates]);
+    }
 
     if (tenantIdQuery && tenantIdQuery !== 'todos' && tenantIdQuery !== 'all' && Number(tenantIdQuery) > 0) {
       vendasWhereClauses.push('v.tenant_id = ?');
