@@ -605,20 +605,33 @@ router.get('/lookup-plate/:plate', async (req: Request, res: Response) => {
     );
     const lastOrder = (orders as any[])[0];
 
-    // 2. Tenta buscar no cadastro de clientes (cad_clientes)
-    // Busca exclusivamente pela placa completa de 7 caracteres no nome do cliente (onde a placa fica armazenada no formato legado).
-    // NÃO busca em inf_adicional para evitar falsos positivos com modelos de veículos.
-    const [clients] = await pool.execute<any[]>(
-      `SELECT id, nome_cliente, telefone, celular, cpf_cnpj, inf_adicional, cep, endereco, bairro, cidade, uf
-       FROM cad_clientes
-       WHERE inativo = 0 AND (
-         REPLACE(REPLACE(UPPER(nome_cliente), '-', ''), ' ', '') LIKE ?
-       )
-       ORDER BY id DESC
-       LIMIT 1`,
-      [`%${cleanPlate}%`]
-    );
-    const clientRow = (clients as any[])[0];
+    // 2. Tenta buscar o cadastro atualizado do cliente em cad_clientes:
+    //    Primeiro pelo client_id vinculado à última OS; se não houver, pela placa completa no nome_cliente.
+    let clientRow: any = null;
+    if (lastOrder?.client_id) {
+      const [byIdRows] = await pool.execute<any[]>(
+        `SELECT id, nome_cliente, telefone, celular, cpf_cnpj, inf_adicional, cep, endereco, bairro, cidade, uf
+         FROM cad_clientes
+         WHERE id = ? AND inativo = 0
+         LIMIT 1`,
+        [Number(lastOrder.client_id)]
+      );
+      clientRow = (byIdRows as any[])[0] ?? null;
+    }
+
+    if (!clientRow) {
+      const [clients] = await pool.execute<any[]>(
+        `SELECT id, nome_cliente, telefone, celular, cpf_cnpj, inf_adicional, cep, endereco, bairro, cidade, uf
+         FROM cad_clientes
+         WHERE inativo = 0 AND (
+           REPLACE(REPLACE(UPPER(nome_cliente), '-', ''), ' ', '') LIKE ?
+         )
+         ORDER BY id DESC
+         LIMIT 1`,
+        [`%${cleanPlate}%`]
+      );
+      clientRow = (clients as any[])[0] ?? null;
+    }
 
     if (!lastOrder && !clientRow) {
       res.json({ found: false });
@@ -647,13 +660,14 @@ router.get('/lookup-plate/:plate', async (req: Request, res: Response) => {
         ].filter(Boolean).join(', ')
       : '';
 
+    // Prioriza sempre o cadastro atualizado em cad_clientes; usa dados da última OS apenas como fallback
     const resolvedClient = {
-      id: lastOrder?.client_id ?? clientRow?.id ?? null,
-      name: fixMojibake(lastOrder?.client_name || cleanClientName || ''),
-      phone: lastOrder?.client_phone || cleanClientPhone || '',
-      document: lastOrder?.client_document || cleanClientDoc || '',
-      cep: lastOrder?.client_cep || cleanClientCep || '',
-      address: fixMojibake(lastOrder?.client_address || cleanClientAddress || ''),
+      id: clientRow?.id ?? lastOrder?.client_id ?? null,
+      name: fixMojibake(cleanClientName || lastOrder?.client_name || ''),
+      phone: cleanClientPhone || lastOrder?.client_phone || '',
+      document: cleanClientDoc || lastOrder?.client_document || '',
+      cep: cleanClientCep || lastOrder?.client_cep || '',
+      address: fixMojibake(cleanClientAddress || lastOrder?.client_address || ''),
     };
 
     const resolvedVehicle = {
