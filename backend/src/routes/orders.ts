@@ -363,13 +363,10 @@ function parseFormattedAddress(
   return { endereco: raw, bairro: null, cidade: null, uf: null };
 }
 
-function buildNomeClienteComPlaca(name?: string | null, plate?: string | null): string | null {
+function buildNomeClienteComPlaca(name?: string | null, _plate?: string | null): string | null {
+  // Mantém cad_clientes.nome_cliente apenas com o nome limpo, sem concatenar a placa
   const cleanName = stripPlate(fixMojibake(name ?? '')).trim();
   if (!cleanName) return null;
-  const cleanPlate = String(plate ?? '').replace(/[-\s]/g, '').toUpperCase();
-  if (cleanPlate.length >= 7) {
-    return `${cleanName} ${cleanPlate}`.slice(0, 60);
-  }
   return cleanName.slice(0, 60);
 }
 

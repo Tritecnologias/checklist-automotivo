@@ -3782,14 +3782,8 @@ router.post('/clientes', requireManagerUp, async (req, res) => {
       return;
     }
 
-    const cleanNome = String(nome).trim();
-    const cleanPlaca = (placa || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-    let nomeCliente = cleanNome;
-    if (cleanPlaca && !cleanNome.toUpperCase().includes(cleanPlaca)) {
-      nomeCliente = `${cleanNome} ${cleanPlaca}`.slice(0, 60);
-    } else {
-      nomeCliente = cleanNome.slice(0, 60);
-    }
+    const cleanNome = stripPlate(String(nome).trim()).trim() || String(nome).trim();
+    const nomeCliente = cleanNome.slice(0, 60);
 
     const [result] = await pool.query<any>(
       `INSERT INTO cad_clientes (
@@ -3856,14 +3850,8 @@ router.put('/clientes/:id', requireManagerUp, async (req, res) => {
       return;
     }
 
-    const cleanNome = String(nome).trim();
-    const cleanPlaca = (placa || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-    let nomeCliente = cleanNome;
-    if (cleanPlaca && !cleanNome.toUpperCase().includes(cleanPlaca)) {
-      nomeCliente = `${cleanNome} ${cleanPlaca}`.slice(0, 60);
-    } else {
-      nomeCliente = cleanNome.slice(0, 60);
-    }
+    const cleanNome = stripPlate(String(nome).trim()).trim() || String(nome).trim();
+    const nomeCliente = cleanNome.slice(0, 60);
 
     await pool.query(
       `UPDATE cad_clientes
