@@ -4263,26 +4263,31 @@ router.get('/clientes/:id/historico', requireManagerUp, async (req, res) => {
     }
 
     // 2. Condições de busca para Vendas no ERP
-    // Inclui vendas diretas do cliente e vendas originadas das OS deste cliente/veículo
-    const vendasWhereClauses: string[] = [
-      `(v.id_cliente IN (?) OR EXISTS (
-         SELECT 1 FROM os_orders o
+    // Pré-busca os controles de OS fora da query de mv_vendas para evitar full table scan / timeout 504
+    let matchedVendaControles: string[] = [];
+    if (tipoFiltro !== 'os') {
+      const [osControlesRows] = await pool.query<any>(
+        `SELECT DISTINCT o.venda_controle
+         FROM os_orders o
          WHERE ${osScopedWhereSql}
            AND o.venda_controle IS NOT NULL
-           AND CONVERT(o.venda_controle USING utf8mb4) COLLATE utf8mb4_unicode_ci = CONVERT(v.controle USING utf8mb4) COLLATE utf8mb4_unicode_ci
-       ))`
-    ];
-    const vendasParams: any[] = [[...matchedClientIds], ...osScopedParams];
+           AND o.venda_controle != ''
+         LIMIT 200`,
+        osScopedParams
+      ).catch(() => [[]]);
+      matchedVendaControles = (osControlesRows as any[])
+        .map((r: any) => String(r.venda_controle || '').trim())
+        .filter(Boolean);
+    }
 
-    if (hadInitialPlate && matchedPlates.size > 0) {
-      vendasWhereClauses.push(`NOT EXISTS (
-        SELECT 1 FROM os_orders op
-        WHERE op.venda_controle IS NOT NULL
-          AND CONVERT(op.venda_controle USING utf8mb4) COLLATE utf8mb4_unicode_ci = CONVERT(v.controle USING utf8mb4) COLLATE utf8mb4_unicode_ci
-          AND op.plate IS NOT NULL AND TRIM(op.plate) != ''
-          AND REPLACE(REPLACE(UPPER(op.plate), '-', ''), ' ', '') NOT IN (?)
-      )`);
-      vendasParams.push([...matchedPlates]);
+    const vendasWhereClauses: string[] = [];
+    const vendasParams: any[] = [];
+    if (matchedVendaControles.length > 0) {
+      vendasWhereClauses.push('(v.id_cliente IN (?) OR v.controle IN (?))');
+      vendasParams.push([...matchedClientIds], matchedVendaControles);
+    } else {
+      vendasWhereClauses.push('v.id_cliente IN (?)');
+      vendasParams.push([...matchedClientIds]);
     }
 
     if (tenantIdQuery && tenantIdQuery !== 'todos' && tenantIdQuery !== 'all' && Number(tenantIdQuery) > 0) {
@@ -4324,7 +4329,37 @@ router.get('/clientes/:id/historico', requireManagerUp, async (req, res) => {
         vendasParams
       );
 
-      finalVendas = (vendasRows as any[]).map((v: any) => ({
+      let filteredVendasRows = vendasRows as any[];
+      if (hadInitialPlate && matchedPlates.size > 0 && filteredVendasRows.length > 0) {
+        const controles = filteredVendasRows.map((v: any) => String(v.controle)).filter(Boolean);
+        if (controles.length > 0) {
+          const [osPlateRows] = await pool.query<any>(
+            `SELECT venda_controle, REPLACE(REPLACE(UPPER(plate), '-', ''), ' ', '') AS norm_plate
+             FROM os_orders
+             WHERE venda_controle IN (?) AND plate IS NOT NULL AND TRIM(plate) != ''`,
+            [controles]
+          ).catch(() => [[]]);
+          const platesByControle = new Map<string, Set<string>>();
+          for (const r of (osPlateRows || []) as any[]) {
+            const c = String(r.venda_controle || '').trim();
+            const p = String(r.norm_plate || '').trim();
+            if (!c || !p) continue;
+            if (!platesByControle.has(c)) platesByControle.set(c, new Set());
+            platesByControle.get(c)!.add(p);
+          }
+          filteredVendasRows = filteredVendasRows.filter((v: any) => {
+            const c = String(v.controle || '').trim();
+            const osPlates = platesByControle.get(c);
+            if (!osPlates || osPlates.size === 0) return true;
+            for (const p of osPlates) {
+              if (matchedPlates.has(p)) return true;
+            }
+            return false;
+          });
+        }
+      }
+
+      finalVendas = filteredVendasRows.map((v: any) => ({
         controle: v.controle,
         data: v.data_venda,
         total: Number(v.vr_total),
