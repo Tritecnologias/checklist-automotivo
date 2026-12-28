@@ -1285,8 +1285,18 @@ router.get('/vendas/:controle', async (req, res) => {
   try {
     const qTenantId = req.query.tenant_id ? Number(req.query.tenant_id) : null;
     const qDataVenda = req.query.data_venda ? String(req.query.data_venda).slice(0, 10) : null;
+    const qIdCliente = req.query.id_cliente !== undefined && req.query.id_cliente !== '' ? Number(req.query.id_cliente) : null;
+    const qVendaId = req.query.venda_id ? Number(req.query.venda_id) : null;
     const vendaWhereParts = ['v.controle = ?'];
     const vendaParams: any[] = [req.params.controle];
+    if (qVendaId && qVendaId > 0) {
+      vendaWhereParts.push('v.id = ?');
+      vendaParams.push(qVendaId);
+    }
+    if (qIdCliente !== null && !isNaN(qIdCliente)) {
+      vendaWhereParts.push('v.id_cliente = ?');
+      vendaParams.push(qIdCliente);
+    }
     if (qTenantId && qTenantId > 0) {
       vendaWhereParts.push('v.tenant_id = ?');
       vendaParams.push(qTenantId);
@@ -4350,14 +4360,14 @@ router.get('/clientes/:id/historico', requireManagerUp, async (req, res) => {
     let finalVendas: any[] = [];
     if (tipoFiltro !== 'os') {
       const [vendasRows] = await pool.query<any>(
-        `SELECT v.controle, v.data_venda, v.vr_total, v.vr_dinheiro,
+        `SELECT v.id as venda_id, v.id_cliente, v.controle, v.data_venda, v.vr_total, v.vr_dinheiro,
                 v.vr_cartao, v.vr_carne, v.vr_pix, v.vr_nota, v.em_aberto,
                 v.tenant_id, t.nome as nome_loja
          FROM mv_vendas v
          LEFT JOIN tenants t ON t.id = v.tenant_id
          WHERE ${vendasWhereClauses.join(' AND ')}
-         GROUP BY v.controle
-         ORDER BY v.data_venda DESC, v.controle DESC
+         GROUP BY v.id
+         ORDER BY v.data_venda DESC, v.id DESC
          LIMIT 200`,
         vendasParams
       );
@@ -4393,6 +4403,8 @@ router.get('/clientes/:id/historico', requireManagerUp, async (req, res) => {
       }
 
       finalVendas = filteredVendasRows.map((v: any) => ({
+        venda_id: Number(v.venda_id),
+        id_cliente: Number(v.id_cliente || 0),
         controle: v.controle,
         data: v.data_venda,
         total: Number(v.vr_total),

@@ -314,8 +314,14 @@ function VendaRow({
   const isOpen = forceOpen || open
 
   const { data: detail, isLoading } = useQuery({
-    queryKey: ['venda-detail', v.controle],
-    queryFn: () => erpApi.venda(v.controle),
+    queryKey: ['venda-detail', v.controle, (v as any).venda_id ?? (v as any).id_cliente ?? ''],
+    queryFn: () =>
+      erpApi.venda(v.controle, {
+        venda_id: (v as any).venda_id,
+        id_cliente: (v as any).id_cliente,
+        data_venda: v.data,
+        tenant_id: (v as any).tenant_id,
+      }),
     enabled: isOpen,
   })
 
@@ -739,8 +745,14 @@ export default function ClienteHistorico() {
     const detalhes = await Promise.all(
       data.vendas.map(v =>
         qc.fetchQuery<Venda>({
-          queryKey: ['venda-detail', v.controle],
-          queryFn: () => erpApi.venda(v.controle),
+          queryKey: ['venda-detail', v.controle, (v as any).venda_id ?? (v as any).id_cliente ?? ''],
+          queryFn: () =>
+            erpApi.venda(v.controle, {
+              venda_id: (v as any).venda_id,
+              id_cliente: (v as any).id_cliente,
+              data_venda: v.data,
+              tenant_id: (v as any).tenant_id,
+            }),
         })
       )
     )

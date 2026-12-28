@@ -319,7 +319,18 @@ export const erpApi = {
     if (params.search) q.set('search', params.search)
     return adminRequest<{ data: Venda[]; total: number; pages: number }>(`/erp/vendas?${q}`)
   },
-  venda: (controle: string) => adminRequest<Venda>(`/erp/vendas/${controle}`),
+  venda: (
+    controle: string,
+    opts?: { venda_id?: number; id_cliente?: number; data_venda?: string; tenant_id?: number }
+  ) => {
+    const qs = new URLSearchParams()
+    if (opts?.venda_id) qs.set('venda_id', String(opts.venda_id))
+    if (opts?.id_cliente !== undefined) qs.set('id_cliente', String(opts.id_cliente))
+    if (opts?.data_venda) qs.set('data_venda', String(opts.data_venda).slice(0, 10))
+    if (opts?.tenant_id) qs.set('tenant_id', String(opts.tenant_id))
+    const suffix = qs.toString() ? `?${qs.toString()}` : ''
+    return adminRequest<Venda>(`/erp/vendas/${controle}${suffix}`)
+  },
   excluirVenda: (controle: string) =>
     adminRequest<{
       success: boolean
