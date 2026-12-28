@@ -1283,6 +1283,19 @@ router.get('/vendas', async (req, res) => {
 
 router.get('/vendas/:controle', async (req, res) => {
   try {
+    const qTenantId = req.query.tenant_id ? Number(req.query.tenant_id) : null;
+    const qDataVenda = req.query.data_venda ? String(req.query.data_venda).slice(0, 10) : null;
+    const vendaWhereParts = ['v.controle = ?'];
+    const vendaParams: any[] = [req.params.controle];
+    if (qTenantId && qTenantId > 0) {
+      vendaWhereParts.push('v.tenant_id = ?');
+      vendaParams.push(qTenantId);
+    }
+    if (qDataVenda && /^\d{4}-\d{2}-\d{2}$/.test(qDataVenda)) {
+      vendaWhereParts.push('DATE(v.data_venda) = ?');
+      vendaParams.push(qDataVenda);
+    }
+
     const [[venda]] = await pool.query<any>(
       `SELECT v.*,
               COALESCE(
@@ -1301,21 +1314,35 @@ router.get('/vendas/:controle', async (req, res) => {
        FROM mv_vendas v
        LEFT JOIN cad_clientes c ON c.id = v.id_cliente
        LEFT JOIN os_orders o ON CONVERT(o.venda_controle USING utf8mb4) COLLATE utf8mb4_unicode_ci = CONVERT(v.controle USING utf8mb4) COLLATE utf8mb4_unicode_ci
-       WHERE v.controle = ?
+       WHERE ${vendaWhereParts.join(' AND ')}
        LIMIT 1`,
-      [req.params.controle]
+      vendaParams
     );
     if (!venda) { res.status(404).json({ message: 'Venda não encontrada' }); return; }
 
-    // 1. Busca itens registrados no movimento da venda (LEFT JOIN para não descartar itens sem cad_produtos ou de mão de obra)
+    // 1. Busca itens registrados no movimento da venda filtrando também por data_venda e id_cliente
+    //    para evitar mistura quando o número de controle se repete entre datas, clientes ou lojas importadas
+    const vendaDataIso = venda.data_venda ? new Date(venda.data_venda).toISOString().slice(0, 10) : null;
+    const vendaClienteId = venda.id_cliente && Number(venda.id_cliente) > 0 ? Number(venda.id_cliente) : null;
+    const movWhereParts = ['m.controle = ?'];
+    const movParams: any[] = [req.params.controle];
+    if (vendaDataIso && vendaDataIso !== '0000-00-00') {
+      movWhereParts.push("(m.data_venda IS NULL OR m.data_venda = '0000-00-00' OR DATE(m.data_venda) = ?)");
+      movParams.push(vendaDataIso);
+    }
+    if (vendaClienteId) {
+      movWhereParts.push('(m.id_cliente IS NULL OR m.id_cliente = 0 OR m.id_cliente = ?)');
+      movParams.push(vendaClienteId);
+    }
+
     const [movItens] = await pool.query<any>(
       `SELECT m.id, m.id_produto,
               COALESCE(NULLIF(TRIM(p.nome_produto), ''), CONCAT('Item #', m.id_produto)) as nome_produto,
               m.valor, m.quant, m.vr_total
        FROM mv_vendas_movimento m
        LEFT JOIN cad_produtos p ON p.id = m.id_produto
-       WHERE m.controle = ? ORDER BY m.id`,
-      [req.params.controle]
+       WHERE ${movWhereParts.join(' AND ')} ORDER BY m.id`,
+      movParams
     );
 
     let finalItens = movItens ? [...movItens] : [];
