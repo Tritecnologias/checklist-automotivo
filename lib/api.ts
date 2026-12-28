@@ -57,7 +57,7 @@ async function request<T>(path: string, options?: RequestInit & { timeoutMs?: nu
   const token = await AsyncStorage.getItem(AUTH_TOKEN_KEY).catch(() => null);
   const activeTenantId = token ? decodeJwtTenantId(token) : null;
 
-  const timeoutMs = options?.timeoutMs ?? 12000;
+  const timeoutMs = options?.timeoutMs ?? 25000;
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -82,8 +82,9 @@ async function request<T>(path: string, options?: RequestInit & { timeoutMs?: nu
 
     return res.json() as Promise<T>;
   } catch (err: any) {
-    if (err.name === 'AbortError') {
-      throw new Error('Tempo limite de conexão esgotado (timeout). Verifique sua rede.');
+    const msg = String(err?.message || '').toLowerCase();
+    if (err?.name === 'AbortError' || msg.includes('canceled') || msg.includes('cancelled') || msg.includes('aborted')) {
+      throw new Error('Tempo limite de conexão esgotado. Verifique o Wi-Fi/internet e tente novamente.');
     }
     throw err;
   } finally {
@@ -107,7 +108,7 @@ export interface LoginResult {
 }
 
 async function authRequest<T>(path: string, options?: RequestInit & { timeoutMs?: number }): Promise<T> {
-  const timeoutMs = options?.timeoutMs ?? 12000;
+  const timeoutMs = options?.timeoutMs ?? 25000;
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -123,8 +124,9 @@ async function authRequest<T>(path: string, options?: RequestInit & { timeoutMs?
     }
     return res.json() as Promise<T>;
   } catch (err: any) {
-    if (err.name === 'AbortError') {
-      throw new Error('Tempo limite de conexão esgotado (timeout). Verifique sua rede.');
+    const msg = String(err?.message || '').toLowerCase();
+    if (err?.name === 'AbortError' || msg.includes('canceled') || msg.includes('cancelled') || msg.includes('aborted')) {
+      throw new Error('Tempo limite de conexão esgotado. Verifique o Wi-Fi/internet e tente novamente.');
     }
     throw err;
   } finally {
