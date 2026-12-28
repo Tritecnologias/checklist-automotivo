@@ -1324,26 +1324,44 @@ router.get('/vendas/:controle', async (req, res) => {
     //    para evitar mistura quando o número de controle se repete entre datas, clientes ou lojas importadas
     const vendaDataIso = venda.data_venda ? new Date(venda.data_venda).toISOString().slice(0, 10) : null;
     const vendaClienteId = venda.id_cliente && Number(venda.id_cliente) > 0 ? Number(venda.id_cliente) : null;
-    const movWhereParts = ['m.controle = ?'];
-    const movParams: any[] = [req.params.controle];
+    const baseMovWhereParts = ['m.controle = ?'];
+    const baseMovParams: any[] = [req.params.controle];
     if (vendaDataIso && vendaDataIso !== '0000-00-00') {
-      movWhereParts.push("(m.data_venda IS NULL OR m.data_venda = '0000-00-00' OR DATE(m.data_venda) = ?)");
-      movParams.push(vendaDataIso);
-    }
-    if (vendaClienteId) {
-      movWhereParts.push('(m.id_cliente IS NULL OR m.id_cliente = 0 OR m.id_cliente = ?)');
-      movParams.push(vendaClienteId);
+      baseMovWhereParts.push("(m.data_venda IS NULL OR m.data_venda = '0000-00-00' OR DATE(m.data_venda) = ?)");
+      baseMovParams.push(vendaDataIso);
     }
 
-    const [movItens] = await pool.query<any>(
-      `SELECT m.id, m.id_produto,
-              COALESCE(NULLIF(TRIM(p.nome_produto), ''), CONCAT('Item #', m.id_produto)) as nome_produto,
-              m.valor, m.quant, m.vr_total
-       FROM mv_vendas_movimento m
-       LEFT JOIN cad_produtos p ON p.id = m.id_produto
-       WHERE ${movWhereParts.join(' AND ')} ORDER BY m.id`,
-      movParams
-    );
+    let movItens: any[] = [];
+    if (vendaClienteId) {
+      const [strictRows] = await pool.query<any>(
+        `SELECT m.id, m.id_produto,
+                COALESCE(NULLIF(TRIM(p.nome_produto), ''), CONCAT('Item #', m.id_produto)) as nome_produto,
+                m.valor, m.quant, m.vr_total
+         FROM mv_vendas_movimento m
+         LEFT JOIN cad_produtos p ON p.id = m.id_produto
+         WHERE ${[...baseMovWhereParts, 'm.id_cliente = ?'].join(' AND ')}
+         ORDER BY m.id`,
+        [...baseMovParams, vendaClienteId]
+      );
+      movItens = strictRows || [];
+    }
+
+    if (movItens.length === 0) {
+      const fallbackWhere = vendaClienteId
+        ? [...baseMovWhereParts, '(m.id_cliente IS NULL OR m.id_cliente = 0)']
+        : baseMovWhereParts;
+      const [fallbackRows] = await pool.query<any>(
+        `SELECT m.id, m.id_produto,
+                COALESCE(NULLIF(TRIM(p.nome_produto), ''), CONCAT('Item #', m.id_produto)) as nome_produto,
+                m.valor, m.quant, m.vr_total
+         FROM mv_vendas_movimento m
+         LEFT JOIN cad_produtos p ON p.id = m.id_produto
+         WHERE ${fallbackWhere.join(' AND ')}
+         ORDER BY m.id`,
+        baseMovParams
+      );
+      movItens = fallbackRows || [];
+    }
 
     let finalItens = movItens ? [...movItens] : [];
 
