@@ -3686,20 +3686,16 @@ router.get('/clientes/:id', requireManagerUp, async (req, res) => {
 
       const whereOr: string[] = ['client_id = ?'];
       const paramsOr: any[] = [cliente.id];
-      if (cleanDoc.length >= 8) {
+      if (cleanDoc.length >= 11 && !/^(\d)\1+$/.test(cleanDoc)) {
         whereOr.push(`(
           client_document = ?
           OR REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(client_document, ''), '.', ''), '-', ''), '/', ''), ' ', '') = ?
         )`);
         paramsOr.push(rawDoc, cleanDoc);
       }
-      if (cleanTel.length >= 8) {
+      if (cleanTel.length >= 8 && !/^(\d)\1+$/.test(cleanTel.slice(-8))) {
         whereOr.push("REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(client_phone, ''), ' ', ''), '-', ''), '(', ''), ')', ''), '+', '') LIKE ?");
         paramsOr.push(`%${cleanTel.slice(-8)}%`);
-      }
-      if (cleanNome.length >= 4) {
-        whereOr.push("UPPER(TRIM(client_name)) = UPPER(?)");
-        paramsOr.push(cleanNome);
       }
 
       const [[lastOs]] = await pool.query<any>(
