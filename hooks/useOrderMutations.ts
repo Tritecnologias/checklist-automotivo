@@ -133,12 +133,18 @@ export function useUpdateItemPrice(orderId: string) {
       unitPrice,
       total,
       quantity,
+      adminPassword,
+      adminUserId,
+      adminEmail,
     }: {
       itemId: string;
       unitPrice?: number;
       total?: number;
       quantity?: number;
-    }) => api.updateItemPrice(orderId, itemId, { unitPrice, total, quantity }),
+      adminPassword?: string;
+      adminUserId?: number;
+      adminEmail?: string;
+    }) => api.updateItemPrice(orderId, itemId, { unitPrice, total, quantity, adminPassword, adminUserId, adminEmail }),
     onMutate: async ({ itemId, unitPrice, total, quantity }) => {
       await qc.cancelQueries({ queryKey: ['order', orderId] });
       const snapshot = qc.getQueryData<Order>(['order', orderId]);

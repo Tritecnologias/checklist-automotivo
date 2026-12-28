@@ -272,7 +272,14 @@ export const api = {
   updateItemPrice: (
     orderId: string,
     itemId: string,
-    payload: { unitPrice?: number; total?: number; quantity?: number }
+    payload: {
+      unitPrice?: number;
+      total?: number;
+      quantity?: number;
+      adminPassword?: string;
+      adminUserId?: number;
+      adminEmail?: string;
+    }
   ) =>
     request<OrderItem>(`/orders/${orderId}/items/${itemId}`, {
       method: 'PATCH',

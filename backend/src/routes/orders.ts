@@ -1173,7 +1173,7 @@ async function syncExecutantesValues(
 // ── POST /orders/:id/items ──────────────────────────────────────────────────
 
 router.post('/:id/items', async (req: Request, res: Response) => {
-  const { catalogItemId, quantity = 1, unitPrice: overridePrice, laborPrice = 0, instalacaoId, mecanicoId, executantes } = req.body as {
+  const { catalogItemId, quantity = 1, unitPrice: overridePrice, laborPrice = 0, instalacaoId, mecanicoId, executantes, adminPassword, adminUserId, adminEmail } = req.body as {
     catalogItemId?: number | string;
     quantity?: number;
     unitPrice?: number;
@@ -1181,6 +1181,9 @@ router.post('/:id/items', async (req: Request, res: Response) => {
     instalacaoId?: number;
     mecanicoId?: number | null;
     executantes?: ExecutanteInput[];
+    adminPassword?: string;
+    adminUserId?: number;
+    adminEmail?: string;
   };
 
   if (!catalogItemId) {
@@ -1224,9 +1227,35 @@ router.post('/:id/items', async (req: Request, res: Response) => {
 
     const itemId    = crypto.randomUUID();
     const qty       = Number(quantity);
+    const catalogUnitPrice = Number(product.unit_price);
     const unitPrice = (overridePrice !== undefined && Number(overridePrice) > 0)
       ? Number(overridePrice)
-      : Number(product.unit_price);
+      : catalogUnitPrice;
+
+    // Bloqueia alteração livre de preço de peça na inclusão para perfis que não sejam Gerente/Administrador
+    const isPart = String(product.type) !== 'service';
+    const userRole = String((req.user as JwtPayload)?.role || '').toLowerCase();
+    const isManagerOrAdmin = ['owner', 'manager', 'admin'].includes(userRole);
+    if (isPart && !isManagerOrAdmin && Math.abs(unitPrice - catalogUnitPrice) > 0.009) {
+      const [[ordTenantRow]] = await pool.execute<any>(
+        'SELECT tenant_id FROM os_orders WHERE id = ?',
+        [req.params.id]
+      );
+      const authResult = await verifyAdminPassword({
+        password: adminPassword,
+        adminUserId,
+        adminEmail,
+        currentUserId: Number((req.user as JwtPayload)?.userId || 0),
+        orderTenantId: Number(ordTenantRow?.tenant_id || 1),
+      });
+      if (!authResult.ok) {
+        res.status(403).json({
+          message: authResult.message || 'Alteração de preço de peça exige senha de Gerente ou Administrador.',
+        });
+        return;
+      }
+    }
+
     const total     = qty * unitPrice;
     const lp        = Number(laborPrice) >= 0 ? Number(laborPrice) : 0;
     const instId    = instalacaoId ?? null;
@@ -1373,10 +1402,13 @@ router.post('/:id/items', async (req: Request, res: Response) => {
 // ── PATCH /orders/:id/items/:itemId ────────────────────────────────────────
 
 router.patch('/:id/items/:itemId', async (req: Request, res: Response) => {
-  const { quantity, unitPrice: reqUnitPrice, total: reqTotal } = req.body as {
+  const { quantity, unitPrice: reqUnitPrice, total: reqTotal, adminPassword, adminUserId, adminEmail } = req.body as {
     quantity?: number;
     unitPrice?: number;
     total?: number;
+    adminPassword?: string;
+    adminUserId?: number;
+    adminEmail?: string;
   };
 
   if (quantity === undefined && reqUnitPrice === undefined && reqTotal === undefined) {
@@ -1427,6 +1459,33 @@ router.patch('/:id/items/:itemId', async (req: Request, res: Response) => {
       total = Number((qty * unitPrice).toFixed(2));
     } else if (quantity !== undefined) {
       total = Number((qty * unitPrice).toFixed(2));
+    }
+
+    // Bloqueia alteração livre do preço de peças (apenas Gerente/Admin ou com senha de Gerente/Admin)
+    const oldUnitPrice = Number(item.unit_price);
+    const isPart = String(item.type) !== 'service';
+    const priceChanged = (reqUnitPrice !== undefined || reqTotal !== undefined) && Math.abs(unitPrice - oldUnitPrice) > 0.009;
+    const userRole = String((req.user as JwtPayload)?.role || '').toLowerCase();
+    const isManagerOrAdmin = ['owner', 'manager', 'admin'].includes(userRole);
+
+    if (isPart && priceChanged && !isManagerOrAdmin) {
+      const [[ordTenantRow]] = await pool.execute<any>(
+        'SELECT tenant_id FROM os_orders WHERE id = ?',
+        [req.params.id]
+      );
+      const authResult = await verifyAdminPassword({
+        password: adminPassword,
+        adminUserId,
+        adminEmail,
+        currentUserId: Number((req.user as JwtPayload)?.userId || 0),
+        orderTenantId: Number(ordTenantRow?.tenant_id || 1),
+      });
+      if (!authResult.ok) {
+        res.status(403).json({
+          message: authResult.message || 'Apenas Gerente ou Administrador pode alterar o valor da peça. Informe a senha de autorização.',
+        });
+        return;
+      }
     }
 
     let comissaoVal = item.comissao_valor !== null ? Number(item.comissao_valor) : null;

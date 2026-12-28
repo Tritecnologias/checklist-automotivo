@@ -123,7 +123,8 @@ export default function OrderScreen() {
   const { mutate: removeItem } = useRemoveItem(id);
   const { mutate: updateQty } = useUpdateQuantity(id);
   const { mutate: updateItemLabor } = useUpdateItemLabor(id);
-  const { mutate: updateItemPrice } = useUpdateItemPrice(id);
+  const { mutate: updateItemPrice, isPending: updatingPrice } = useUpdateItemPrice(id);
+  const [priceModalError, setPriceModalError] = useState('');
 
   const { mutate: updateClient, isPending: savingClient } = useMutation({
     mutationFn: (clientData: {
@@ -284,24 +285,39 @@ export default function OrderScreen() {
   const handlePriceRequest = useCallback(
     (item: OrderItem) => {
       if (isClosed) return;
+      setPriceModalError('');
       setEditingPriceItem(item);
     },
     [isClosed],
   );
 
   const handleConfirmEditPrice = useCallback(
-    ({ itemId, total, unitPrice }: { itemId: string; total: number; unitPrice: number }) => {
-      setEditingPriceItem(null);
+    ({
+      itemId,
+      total,
+      unitPrice,
+      adminPassword,
+      adminUserId,
+    }: {
+      itemId: string;
+      total: number;
+      unitPrice: number;
+      adminPassword?: string;
+      adminUserId?: number;
+    }) => {
+      setPriceModalError('');
       updateItemPrice(
-        { itemId, total, unitPrice },
+        { itemId, total, unitPrice, adminPassword, adminUserId },
         {
-          onSuccess: () => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success),
+          onSuccess: () => {
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            setEditingPriceItem(null);
+            setPriceModalError('');
+          },
           onError: (err: any) => {
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-            Alert.alert(
-              'Erro ao atualizar preço',
-              err?.message || 'Não foi possível salvar o novo valor total da peça.'
-            );
+            const msg = err?.message || 'Não foi possível salvar o novo valor total da peça.';
+            setPriceModalError(msg);
           },
         }
       );
@@ -1209,8 +1225,14 @@ export default function OrderScreen() {
       <ItemPriceModal
         visible={editingPriceItem !== null}
         item={editingPriceItem}
+        tenantId={order?.tenantId}
+        isSubmitting={updatingPrice}
+        apiError={priceModalError}
         onConfirm={handleConfirmEditPrice}
-        onCancel={() => setEditingPriceItem(null)}
+        onCancel={() => {
+          setEditingPriceItem(null);
+          setPriceModalError('');
+        }}
       />
 
       {/* Modal de PIN (para exclusão, redução de itens e reabertura) */}

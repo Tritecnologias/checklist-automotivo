@@ -195,6 +195,9 @@ export default function OrderDetail() {
   const { currentTenant, user: currentUser } = useAuth()
   const tid = currentTenant?.id ?? null
   const isAdmin = currentUser?.role === 'owner' || currentUser?.role === 'manager'
+  const [priceUnlocked, setPriceUnlocked] = useState(false)
+  const [priceAdminPassword, setPriceAdminPassword] = useState('')
+  const [priceAdminId, setPriceAdminId] = useState<number | ''>('')
 
   // ── Queries ───────────────────────────────────────────────────────────────
   const { data: order, isLoading, isError, refetch } = useQuery({
@@ -210,11 +213,11 @@ export default function OrderDetail() {
 
   const isClosed = order?.status === 'closed' || !!order?.vendaControle
 
-  // Lista de Administradores para autorização de finalização
+  // Lista de Administradores para autorização de finalização ou alteração de preço de peça
   const { data: administradores = [] } = useQuery<OrderAdminUser[]>({
     queryKey: ['administradores', order?.tenantId],
     queryFn: () => api.getAdministradores(order?.tenantId),
-    enabled: confirmClose,
+    enabled: confirmClose || (!!editingPriceItem && editingPriceItem.type !== 'service' && !isAdmin),
   })
 
   const { data: searchResults, isFetching: searchingCatalog } = useQuery({
@@ -528,9 +531,19 @@ export default function OrderDetail() {
       const totalVal = parseFloat(priceTotalInput.replace(',', '.'))
       const unitVal = parseFloat(priceUnitInput.replace(',', '.'))
       if (isNaN(totalVal) || totalVal < 0) throw new Error('Informe um valor válido maior ou igual a zero')
+      const needsPriceAuth = !isAdmin && editingPriceItem.type !== 'service'
+      if (needsPriceAuth && !priceAdminPassword.trim()) {
+        throw new Error('Informe a senha do Gerente ou Administrador para alterar o preço da peça')
+      }
       return api.updateItemPrice(id!, editingPriceItem.id, {
         total: totalVal,
         unitPrice: isNaN(unitVal) || unitVal < 0 ? undefined : unitVal,
+        ...(needsPriceAuth
+          ? {
+              adminPassword: priceAdminPassword.trim(),
+              adminUserId: priceAdminId ? Number(priceAdminId) : (administradores[0]?.id ?? undefined),
+            }
+          : {}),
       })
     },
     onSuccess: () => {
@@ -558,6 +571,9 @@ export default function OrderDetail() {
     setPriceTotalInput(initialTotal.toFixed(2))
     setPriceUnitInput(initialUnit.toFixed(2))
     setPriceError('')
+    setPriceUnlocked(false)
+    setPriceAdminPassword('')
+    setPriceAdminId(administradores[0]?.id ?? '')
   }
 
   const handlePriceTotalChange = (valStr: string) => {
@@ -1826,30 +1842,33 @@ export default function OrderDetail() {
                   type="number"
                   step="0.01"
                   min="0"
+                  disabled={!isAdmin && editingPriceItem.type !== 'service' && !priceUnlocked}
                   value={priceTotalInput}
                   onChange={(e) => handlePriceTotalChange(e.target.value)}
-                  className="w-full bg-slate-800 border border-amber-500/50 text-white rounded-xl pl-10 pr-4 py-2.5 text-base font-bold focus:outline-none focus:ring-2 focus:ring-amber-500"
-                  autoFocus
+                  className="w-full bg-slate-800 border border-amber-500/50 text-white rounded-xl pl-10 pr-4 py-2.5 text-base font-bold focus:outline-none focus:ring-2 focus:ring-amber-500 disabled:opacity-50 disabled:cursor-not-allowed"
+                  autoFocus={isAdmin || editingPriceItem.type === 'service' || priceUnlocked}
                 />
               </div>
             </div>
 
-            <div className="mb-5 bg-slate-800/50 p-3 rounded-xl border border-slate-700/60">
+            <div className="mb-4 bg-slate-800/50 p-3 rounded-xl border border-slate-700/60">
               <div className="flex items-center justify-between mb-1">
                 <label className="text-xs text-slate-400 font-medium">
                   Valor Unitário (por unidade):
                 </label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const originalUnit = editingPriceItem.unitPrice || 0
-                    setPriceUnitInput(originalUnit.toFixed(2))
-                    setPriceTotalInput((originalUnit * editingPriceItem.quantity).toFixed(2))
-                  }}
-                  className="text-[11px] text-blue-400 hover:underline font-medium"
-                >
-                  Restaurar original
-                </button>
+                {(isAdmin || editingPriceItem.type === 'service' || priceUnlocked) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const originalUnit = editingPriceItem.unitPrice || 0
+                      setPriceUnitInput(originalUnit.toFixed(2))
+                      setPriceTotalInput((originalUnit * editingPriceItem.quantity).toFixed(2))
+                    }}
+                    className="text-[11px] text-blue-400 hover:underline font-medium"
+                  >
+                    Restaurar original
+                  </button>
+                )}
               </div>
               <div className="relative">
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 font-semibold text-xs">
@@ -1859,12 +1878,54 @@ export default function OrderDetail() {
                   type="number"
                   step="0.01"
                   min="0"
+                  disabled={!isAdmin && editingPriceItem.type !== 'service' && !priceUnlocked}
                   value={priceUnitInput}
                   onChange={(e) => handlePriceUnitChange(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-700 text-slate-200 rounded-lg pl-8 pr-3 py-1.5 text-sm font-semibold focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  className="w-full bg-slate-900 border border-slate-700 text-slate-200 rounded-lg pl-8 pr-3 py-1.5 text-sm font-semibold focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
                 />
               </div>
             </div>
+
+            {!isAdmin && editingPriceItem.type !== 'service' && (
+              <div className="mb-4 rounded-xl border border-red-900/50 bg-red-950/30 p-3.5 space-y-2.5">
+                <p className="text-xs font-bold text-red-300">
+                  🔒 Valor da peça bloqueado neste perfil
+                </p>
+                <p className="text-[11px] text-red-200/80">
+                  Para alterar o preço de peças, informe a senha de um Gerente ou Administrador.
+                </p>
+                {!priceUnlocked ? (
+                  <button
+                    type="button"
+                    onClick={() => setPriceUnlocked(true)}
+                    className="w-full py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-bold transition-colors"
+                  >
+                    🔓 Liberar com Senha de Gerente / Admin
+                  </button>
+                ) : (
+                  <div className="space-y-2">
+                    <select
+                      value={priceAdminId || (administradores[0]?.id ?? '')}
+                      onChange={(e) => setPriceAdminId(Number(e.target.value))}
+                      className="w-full bg-slate-900 border border-slate-700 text-slate-200 rounded-lg px-3 py-2 text-xs"
+                    >
+                      {administradores.map((adm) => (
+                        <option key={adm.id} value={adm.id}>
+                          {adm.nome} ({adm.roleLabel})
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="password"
+                      value={priceAdminPassword}
+                      onChange={(e) => setPriceAdminPassword(e.target.value)}
+                      placeholder="Senha do Gerente / Administrador"
+                      className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-amber-500"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="flex gap-3">
               <button
@@ -1877,7 +1938,7 @@ export default function OrderDetail() {
               <button
                 type="button"
                 onClick={() => handleUpdatePrice()}
-                disabled={updatingPrice}
+                disabled={updatingPrice || (!isAdmin && editingPriceItem.type !== 'service' && (!priceUnlocked || !priceAdminPassword.trim()))}
                 className="flex-1 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-sm font-semibold disabled:opacity-50"
               >
                 {updatingPrice ? 'Salvando…' : 'Salvar Total'}
