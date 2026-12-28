@@ -193,8 +193,7 @@ async function runMigrations() {
     await pool.query(`
       UPDATE cad_lancamentos cl
       JOIN mv_vendas v ON v.id = cl.id_venda
-      SET cl.vr_parcela = v.vr_total,
-          cl.vr_saldo = 0
+      SET cl.vr_parcela = v.vr_total
       WHERE (v.em_aberto = 0 OR v.em_aberto IS NULL)
         AND cl.vr_parcela > v.vr_total
     `);
@@ -596,7 +595,7 @@ async function runMigrations() {
        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'cad_produtos' AND INDEX_NAME = 'idx_cad_produtos_cod_barra'`
     );
     if (Number(cntIdxCodBarra) === 0) {
-      await pool.query('ALTER TABLE cad_produtos ADD INDEX idx_cad_produtos_cod_barra (cod_barra(50))');
+      await pool.query('ALTER TABLE cad_produtos ADD INDEX idx_cad_produtos_cod_barra (cod_barra)');
       console.log('[migration] idx_cad_produtos_cod_barra adicionada');
     }
   } catch (idxErr) {
@@ -1136,6 +1135,7 @@ if (!fs.existsSync(uploadsDir)) {
   fs.mkdirSync(uploadsDir, { recursive: true });
 }
 
+app.set('trust proxy', 1);
 app.use(cors());
 app.use(express.json({ limit: '15mb' }));
 app.use(express.urlencoded({ limit: '15mb', extended: true }));
