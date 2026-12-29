@@ -294,9 +294,20 @@ export default function KardexEstoque() {
     win.document.close()
   }
 
-  // Exportação CSV
+  // Exportação CSV (via Blob para não truncar em '#' nem estourar limite de data URL)
   const handleExportCsv = () => {
     if (!movimentacoes.length) return
+
+    const csvCell = (val: string | number | null | undefined) => {
+      const str = String(val ?? '').replace(/[\r\n]+/g, ' ').replace(/"/g, '""')
+      return `"${str}"`
+    }
+
+    const csvNum = (val: number | null | undefined, decimals?: number) => {
+      if (val === null || val === undefined || isNaN(Number(val))) return ''
+      const num = Number(val)
+      return (decimals !== undefined ? num.toFixed(decimals) : String(num)).replace('.', ',')
+    }
 
     const headers = [
       'Data/Hora',
@@ -316,30 +327,32 @@ export default function KardexEstoque() {
     ]
 
     const rows = movimentacoes.map((m) => [
-      `"${new Date(m.data_hora).toLocaleString('pt-BR')}"`,
-      `"${m.cod_barra || ''}"`,
-      `"${m.nome_produto.replace(/"/g, '""')}"`,
-      `"${m.unidade}"`,
-      `"${m.tipo.toUpperCase()}"`,
-      `"${m.origem}"`,
-      m.quantidade,
-      m.saldo_anterior,
-      m.saldo_posterior,
-      `"${(m.documento_ref || '').replace(/"/g, '""')}"`,
-      `"${(m.motivo || '').replace(/"/g, '""')}"`,
-      `"${(m.responsavel || '').replace(/"/g, '""')}"`,
-      m.vr_unitario.toFixed(2),
-      m.vr_total.toFixed(2),
+      csvCell(new Date(m.data_hora).toLocaleString('pt-BR')),
+      csvCell(m.cod_barra || ''),
+      csvCell(m.nome_produto || ''),
+      csvCell(m.unidade || ''),
+      csvCell((m.tipo || '').toUpperCase()),
+      csvCell(m.origem || ''),
+      csvNum(m.quantidade),
+      csvNum(m.saldo_anterior),
+      csvNum(m.saldo_posterior),
+      csvCell(m.documento_ref || ''),
+      csvCell(m.motivo || ''),
+      csvCell(m.responsavel || ''),
+      csvNum(m.vr_unitario ?? 0, 2),
+      csvNum(m.vr_total ?? 0, 2),
     ])
 
-    const csvContent = 'data:text/csv;charset=utf-8,\uFEFF' + [headers.join(';'), ...rows.map(e => e.join(';'))].join('\n')
-    const encodedUri = encodeURI(csvContent)
+    const csvBody = [headers.join(';'), ...rows.map(e => e.join(';'))].join('\r\n')
+    const blob = new Blob(['\uFEFF' + csvBody], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
-    link.setAttribute('href', encodedUri)
-    link.setAttribute('download', `kardex_estoque_${new Date().toISOString().slice(0, 10)}.csv`)
+    link.href = url
+    link.download = `kardex_estoque_${new Date().toISOString().slice(0, 10)}.csv`
     document.body.appendChild(link)
     link.click()
     document.body.removeChild(link)
+    URL.revokeObjectURL(url)
   }
 
   return (
