@@ -505,8 +505,9 @@ router.get('/', async (req: Request, res: Response) => {
         OR UPPER(COALESCE(o.client_name, '')) LIKE ?
         OR COALESCE(o.client_phone, '') LIKE ?
         OR UPPER(COALESCE(o.mecanico_nome, '')) LIKE ?
+        OR UPPER(o.id) LIKE ?
       )`);
-      params.push(`%${clean}%`, term, term, term, term);
+      params.push(`%${clean}%`, term, term, term, term, term);
     }
 
     if (status?.trim()) {
@@ -529,12 +530,16 @@ router.get('/', async (req: Request, res: Response) => {
       ? ` WHERE ${whereParts.join(' AND ')}${tenantClause}`
       : tenantClause;
 
+    const hasFilter = Boolean(status?.trim() || search?.trim());
+    const orderByClause = hasFilter
+      ? 'ORDER BY o.created_at DESC LIMIT 500'
+      : "ORDER BY CASE WHEN o.status IN ('open', 'in_progress', 'quote') THEN 0 ELSE 1 END, o.created_at DESC LIMIT 1000";
+
     const sql = `
       SELECT o.*
       FROM os_orders o
       ${whereStr}
-      ORDER BY o.created_at DESC
-      LIMIT 200
+      ${orderByClause}
     `;
     const [rows] = await pool.execute(sql, [...params, ...tenantParams]);
 

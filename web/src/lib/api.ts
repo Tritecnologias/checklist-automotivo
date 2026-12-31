@@ -39,8 +39,16 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  listOrders: (status?: string | unknown) => {
-    const q = typeof status === 'string' && status ? `?status=${encodeURIComponent(status)}` : ''
+  listOrders: (params?: string | { status?: string; search?: string } | unknown) => {
+    const qs = new URLSearchParams()
+    if (typeof params === 'string' && params) {
+      qs.set('status', params)
+    } else if (params && typeof params === 'object') {
+      const p = params as { status?: string; search?: string }
+      if (p.status) qs.set('status', p.status)
+      if (p.search) qs.set('search', p.search)
+    }
+    const q = qs.toString() ? `?${qs.toString()}` : ''
     return request<Order[]>(`/orders${q}`)
   },
   getOrder: (id: string) => request<Order>(`/orders/${id}`),

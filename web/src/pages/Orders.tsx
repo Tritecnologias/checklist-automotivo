@@ -36,8 +36,14 @@ export default function Orders() {
   const [orderToDelete, setOrderToDelete] = useState<Order | null>(null)
   const [deleteError, setDeleteError] = useState('')
   const [search, setSearch]       = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
   const [statusFilter, setStatus] = useState<StatusFilter>('all')
   const [mecanicoFilter, setMecanicoFilter] = useState<string>('all')
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search.trim()), 300)
+    return () => clearTimeout(t)
+  }, [search])
 
   // Controle de rolagem horizontal, scroll da rodinha do mouse e barra flutuante
   const tableContainerRef = useRef<HTMLDivElement>(null)
@@ -194,8 +200,13 @@ export default function Orders() {
   }
 
   const { data: orders = [], isLoading, isError, refetch, isFetching } = useQuery({
-    queryKey: ['orders', tid],
-    queryFn: () => api.listOrders(),
+    queryKey: ['orders', tid, statusFilter, debouncedSearch],
+    queryFn: () =>
+      api.listOrders({
+        status: statusFilter !== 'all' ? statusFilter : undefined,
+        search: debouncedSearch || undefined,
+      }),
+    placeholderData: (prev) => prev,
     refetchInterval: 15_000,
   })
 
